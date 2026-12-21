@@ -160,6 +160,13 @@ export async function handleAgentWebhook(request,env,slug) {
     try{await api(config.token,"sendMessage",{chat_id:chatId,text:"You are chatting privately with "+slug.replace(/_/g," ")+". Send a normal message for a one-to-one reply. Use /mission followed by a task to launch the full 13-agent Arena. Use /clear to erase this agent's saved chat history."})}catch{}
     return json({ok:true});
   }
+  if(/^\/status(?:@\w+)?$/i.test(text)) {
+    const rows=await env.DB.prepare("SELECT agent_id,status FROM agent_presence").all();
+    const current=new Map((rows.results||[]).map(row=>[row.agent_id,row.status]));
+    const lines=AGENT_IDS.map(id=>id.replace(/_/g," ")+": "+(current.get(id)||"offline"));
+    try{await api(config.token,"sendMessage",{chat_id:chatId,text:"Arena agent presence\n\n"+lines.join("\n")})}catch{}
+    return json({ok:true,status:true});
+  }
   if(/^\/clear(?:@\w+)?$/i.test(text)) {
     await env.DB.prepare("DELETE FROM agent_chat_messages WHERE agent_id=? AND user_id=? AND chat_id=?").bind(slug,userId,chatId).run();
     try{await api(config.token,"sendMessage",{chat_id:chatId,text:"This agent's private chat history has been cleared."})}catch{}
@@ -265,18 +272,19 @@ export async function handleAgentInternal(request,env,url) {
     let body;try{body=await request.json()}catch{return json({error:"Invalid JSON"},400)}
     const jobId=String(body.job_id||""), from=String(body.agent||"").toLowerCase();
     const content=typeof body.text==="string"?body.text.trim():"";
+    const agentStatus=body.status==="error"?"error":"ok";
     const recipients=Array.isArray(body.to)?[...new Set(body.to.map(x=>String(x).toLowerCase()).filter(x=>AGENT_IDS.includes(x)&&x!==from))].slice(0,12):[];
     if(!/^[0-9a-f-]{36}$/i.test(jobId)||!AGENT_IDS.includes(from)||!content||content.length>3200) return json({error:"Invalid agent event"},400);
     const job=await env.DB.prepare("SELECT chat_id,status FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
     if(!job||job.status!=="running") return json({error:"Job not active"},404);
     const now=Date.now();
-    await env.DB.prepare("INSERT INTO agent_messages(message_id,job_id,from_agent,to_agent,message_type,content,created_at,delivery_status) VALUES(?,?,?,NULL,'agent_contribution',?,?,'stored')")
-      .bind(crypto.randomUUID(),jobId,from,content,now).run();
+    await env.DB.prepare("INSERT INTO agent_messages(message_id,job_id,from_agent,to_agent,message_type,content,created_at,delivery_status) VALUES(?,?,?,NULL,'agent_contribution',?,?,?)")
+      .bind(crypto.randomUUID(),jobId,from,content,now,agentStatus==="error"?"agent_error":"stored").run();
     for(const recipient of recipients) {
       await env.DB.prepare("INSERT INTO agent_messages(message_id,job_id,from_agent,to_agent,message_type,content,created_at,delivery_status) VALUES(?,?,?,?,'agent_direct_message',?,?,'stored')")
         .bind(crypto.randomUUID(),jobId,from,recipient,content,now).run();
     }
-    await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'idle',?)").bind(from,now).run();
+    await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,?,?)").bind(from,agentStatus==="error"?"error":"idle",now).run();
     for(const recipient of recipients) {
       await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'busy',?)").bind(recipient,now).run();
     }
