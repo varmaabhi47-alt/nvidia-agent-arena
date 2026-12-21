@@ -7,9 +7,9 @@ import re
 from .evidence import audit_citation_evidence
 
 
-_METRIC_TERMS = re.compile(r"\\b(accuracy|precision|recall|f1|latency|throughput|success rate|error rate|improvement|reduction|performance|benchmark score)\\b", re.I)
-_NUMBER = re.compile(r"(?<![A-Za-z])\\d+(?:\\.\\d+)?\\s*(?:%|ms|milliseconds?|seconds?|s\\b|x\\b)?", re.I)
-_QUALIFIERS = re.compile(r"\\b(target|targeted|goal|proposed|hypothesized|hypothesis|estimate|estimated|projected|simulation|simulated|not measured|unverified|illustrative|example|aims? to|could|may|might)\\b", re.I)
+_METRIC_TERMS = re.compile(r"\b(accuracy|precision|recall|f1|latency|throughput|success rate|error rate|improvement|reduction|performance|benchmark score)\b", re.I)
+_NUMBER = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?\s*(?:%|ms|milliseconds?|seconds?|s\b|x\b)?", re.I)
+_QUALIFIERS = re.compile(r"\b(target|targeted|goal|proposed|hypothesized|hypothesis|estimate|estimated|projected|simulation|simulated|not measured|unverified|illustrative|example|aims? to|could|may|might)\b", re.I)
 
 
 def audit_metric_claims(report):
@@ -17,7 +17,7 @@ def audit_metric_claims(report):
     final = report.get("final_summary", {})
     content = str(final.get("text", "")) if isinstance(final, dict) else ""
     flagged = []
-    for sentence in re.split(r"(?<=[.!?])\\s+|\\n+", content):
+    for sentence in re.split(r"(?<=[.!?])\s+|\\n+", content):
         if _METRIC_TERMS.search(sentence) and _NUMBER.search(sentence):
             if not _QUALIFIERS.search(sentence):
                 flagged.append(sentence.strip()[:300])
