@@ -4,6 +4,8 @@ from .research import format_research_context
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
 from .client import NvidiaClient
+from .structured import AgentTurn, TaskProposal
+from .orchestration import build_mission_graph
 import inspect
 from types import SimpleNamespace
 
@@ -28,8 +30,40 @@ def test_nvidia_client_empty_retry():
     assert result["retry_count"] == 1 and len(result["attempts"]) == 2
 
 
+def test_langgraph_lifecycle():
+    calls = []
+    def fake_executor(client, task, models, max_calls, max_tokens):
+        calls.append((task, max_calls, max_tokens))
+        return {"final_summary": {"status": "ok", "text": "offline"}}
+    graph = build_mission_graph(fake_executor)
+    result = graph.invoke({"client": object(), "task": "test mission", "models": {"agent": "fake"}, "max_calls": 6, "max_tokens": 80})
+    assert result["phase"] == "verified"
+    assert result["report"]["final_summary"]["text"] == "offline"
+    assert calls == [("test mission", 6, 80)]
+    try:
+        graph.invoke({"client": object(), "task": " ", "models": {"agent": "fake"}})
+        raise AssertionError("Empty mission must be rejected before execution")
+    except ValueError:
+        pass
+
+
+def test_typed_agent_contract():
+    value = AgentTurn(message="A substantive finding", to=["red_team"],
+                      tasks=[TaskProposal(title="Check claim", owner="test_engineer",
+                      description="Verify the cited claim.", acceptance_criteria="A reproducible source is found.")])
+    assert value.message == "A substantive finding"
+    assert value.tasks[0].priority == "normal"
+    try:
+        AgentTurn(message=" ")
+        raise AssertionError("Blank agent messages must be rejected")
+    except Exception:
+        pass
+
+
 def run_tests():
     test_nvidia_client_empty_retry()
+    test_langgraph_lifecycle()
+    test_typed_agent_contract()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -120,6 +154,8 @@ def run_tests():
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: bounded retry and diagnostics for empty NVIDIA completions")
+    print("PASS: LangGraph mission lifecycle validation and execution phases")
+    print("PASS: typed agent contribution and task contracts")
     print("PASS: offline self-test (no NVIDIA API calls)")
 
 
