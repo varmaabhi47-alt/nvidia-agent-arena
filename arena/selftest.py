@@ -68,7 +68,8 @@ def run_tests():
     print("PASS: assigned work packages are passed to specialist agents")
     print("PASS: no mandatory rounds or per-agent turn quota")
     print("PASS: 50-call default and extended 100/200/500 ceilings")
-    print("PASS: bounded public-paper retrieval module and source-context formatting")\n    print("PASS: safe read-only internet tool catalog and URL/tool validation")
+    print("PASS: bounded public-paper retrieval module and source-context formatting")
+    print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: offline self-test (no NVIDIA API calls)")
 
 
