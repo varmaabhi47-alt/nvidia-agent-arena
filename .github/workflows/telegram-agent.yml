@@ -136,7 +136,7 @@ jobs:
                       payload = {
                           "job_id": job_id,
                           "agent": event.get("agent", "agent"),
-                          "text": event.get("text", "")
+                          "text": ("↳ To: " + ", ".join(event.get("to") or ["open team discussion"]) + "\\n\\n" + event.get("text", ""))
                       }
                       request = urllib.request.Request(
                           base + "/internal/telegram/progress",
