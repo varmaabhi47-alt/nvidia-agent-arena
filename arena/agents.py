@@ -60,6 +60,44 @@ AGENT_FOCUS = {
 }
 
 
+
+def _extract_json_object(raw):
+    """Extract one complete JSON object without regex truncation or brace confusion."""
+    text = str(raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^\`\`\`(?:json)?\s*", "", text, flags=re.I)
+        text = re.sub(r"\s*\`\`\`$", "", text)
+    start = text.find("{")
+    if start < 0:
+        return None
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    value = json.loads(text[start:index + 1])
+                    return value if isinstance(value, dict) else None
+                except (TypeError, ValueError):
+                    return None
+    return None
+
+
 def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_tasks=None, research_context='No external papers were retrieved for this mission.'):
     relevant = [m for m in conversation if m.get("status") in ("ok", "tool_result")]
     history = "\n\n".join(
@@ -103,34 +141,33 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         result["transfer_assessments"] = []
         result["protocol_valid"] = False
         return result
-    parsed = None
-    try:
-        parsed = json.loads(raw)
-    except Exception:
-        match = re.search(r"\{.*\}", raw, re.S)
-        if match:
-            try:
-                parsed = json.loads(match.group(0))
-            except Exception:
-                pass
-    if isinstance(parsed, dict) and isinstance(parsed.get("message"), str):
+    parsed = _extract_json_object(raw)
+    required_arrays = ("to", "tasks", "tool_calls", "transfer_assessments")
+    valid_shape = (
+        isinstance(parsed, dict)
+        and isinstance(parsed.get("message"), str)
+        and bool(parsed.get("message", "").strip())
+        and all(key not in parsed or isinstance(parsed[key], list) for key in required_arrays)
+        and ("code_patch" not in parsed or isinstance(parsed["code_patch"], str))
+    )
+    if valid_shape:
         recipients = parsed.get("to", [])
-        if not isinstance(recipients, list):
-            recipients = []
         result["message"] = parsed["message"].strip()
-        result["to"] = [str(x).lower() for x in recipients]
+        result["to"] = [item.strip().lower() for item in recipients
+                        if isinstance(item, str) and item.strip()][:3]
         tasks = parsed.get("tasks", [])
-        result["tasks"] = tasks[:1] if isinstance(tasks, list) else []
+        result["tasks"] = [item for item in tasks if isinstance(item, dict)][:1]
         tool_calls = parsed.get("tool_calls", [])
-        result["tool_calls"] = tool_calls[:1] if isinstance(tool_calls, list) else []
+        result["tool_calls"] = [item for item in tool_calls if isinstance(item, dict)][:1]
         code_patch = parsed.get("code_patch", "")
-        result["code_patch"] = code_patch[:40000] if isinstance(code_patch, str) else ""
+        result["code_patch"] = code_patch[:40000]
         assessments = parsed.get("transfer_assessments", [])
-        result["transfer_assessments"] = assessments[:1] if isinstance(assessments, list) else []
+        result["transfer_assessments"] = [item for item in assessments if isinstance(item, dict)][:1]
         result["protocol_valid"] = True
     else:
-        result["message"] = raw.strip()
-        result["to"] = ["mission_control"]
+        result["message"] = "Structured response rejected: incomplete JSON or invalid protocol fields."
+        result["raw_text"] = raw.strip()[:4000]
+        result["to"] = []
         result["tasks"] = []
         result["tool_calls"] = []
         result["code_patch"] = ""
