@@ -182,10 +182,11 @@ def evaluate_report(report):
         if item.get("title") and item.get("url")
         and (item.get("abstract") or item.get("open_access_pdf_url"))
     ]
-    source_acquisition_passed = bool(acquired_tool_results or indexed_sources)
+    source_acquisition_passed = bool((acquired_tool_results or indexed_sources) and len(indexed_sources) >= 3)
     checks = {
         "research_source_acquisition": {
             "passed": source_acquisition_passed,
+            "minimum_relevant_indexed_sources": 3,
             "mandatory_tool": source_acquisition.get("tool", "missing"),
             "tool_result_count": int(source_acquisition.get("result_count", 0) or 0),
             "indexed_source_count": len(indexed_sources),
