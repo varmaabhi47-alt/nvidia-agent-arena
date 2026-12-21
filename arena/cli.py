@@ -75,7 +75,13 @@ def main():
     print("Inference metrics:", json.dumps(report.get("inference_metrics", {}), ensure_ascii=False))
     print("Duration:", report["duration_seconds"], "seconds")
     print("Conversation ended:", report["coordination"]["stop_reason"])
+    print("Quality diagnostics:", json.dumps(report.get("quality_diagnostics", {}), ensure_ascii=False))
     print("Full transcript/report:", report["report_file"])
+    failed = report.get("quality_diagnostics", {}).get("failed_checks", [])
+    if failed:
+        print("MISSION QUALITY GATE: FAILED — " + ", ".join(failed), file=sys.stderr)
+        sys.exit(2)
+    print("MISSION QUALITY GATE: PASSED")
 
 if __name__ == "__main__":
     main()
