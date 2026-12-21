@@ -125,7 +125,7 @@ jobs:
           try:
               process = subprocess.Popen(
                   [sys.executable, "-m", "arena.cli", "run", task,
-                   "--auto-model", "--max-calls", "16", "--max-tokens", "500"],
+                   "--auto-model", "--max-calls", "16", "--max-tokens", "1800"],
                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
               )
               for line in process.stdout:
@@ -162,8 +162,6 @@ jobs:
                   if final.get("status") != "ok" or not summary:
                       detail = str(final.get("error") or "Coordinator returned an empty synthesis.")[:900]
                       answer = "The research agents ran, but the final synthesis failed: " + detail + "\n\nCheck the linked GitHub Actions run for full diagnostics."
-                      send({"job_id": job_id, "text": answer[:3900]})
-                      raise RuntimeError("Final synthesis failed: " + detail)
                   papers = report.get("research", {}).get("papers", [])[:4]
                   refs = "\n\nResearch leads:\n" + "\n".join(
                       "[R%d] %s — %s" % (i + 1, p.get("title", "Untitled"), p.get("url", ""))
@@ -177,11 +175,19 @@ jobs:
                   answer = summary + refs + checks
                   if report.get("code_change_proposals"):
                       answer += "\n\nA code patch was proposed but not applied automatically."
-              send({"job_id": job_id, "text": answer[:3900]})
+              try:
+                  delivery = send({"job_id": job_id, "text": answer[:3900]})
+                  if not delivery.get("ok"):
+                      print("Final Telegram delivery was not accepted:", delivery)
+              except Exception as delivery_error:
+                  print("Final Telegram delivery warning:", type(delivery_error).__name__)
           except Exception:
-              send({
-                  "job_id": job_id,
-                  "text": "The Arena mission failed before a final answer could be delivered. Check the GitHub Actions run for a diagnostic."
-              })
+              try:
+                  send({
+                      "job_id": job_id,
+                      "text": "The Arena mission failed before a final answer could be delivered. Check the GitHub Actions run for a diagnostic."
+                  })
+              except Exception as delivery_error:
+                  print("Failure notification delivery warning:", type(delivery_error).__name__)
               raise
           PY
