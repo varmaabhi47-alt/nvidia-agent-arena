@@ -336,6 +336,9 @@ def search_papers(task, per_source=5):
             record_error("arXiv", strategy, exc)
             arxiv_attempts.append({"strategy": strategy, "status": "error",
                                    "error": type(exc).__name__ + ": " + _clean(exc, 120)})
+            # A transport/server error is not query-specific; stop this index and
+            # preserve the remaining provider budget for other scholarly sources.
+            break
 
     unique = deduplicate_papers(papers)
     query_terms = set(terms)
