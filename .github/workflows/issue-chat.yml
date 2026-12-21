@@ -86,7 +86,7 @@ jobs:
             const researchErrors = (report.research?.errors || []).join('; ');
             const codeChanges = (report.code_change_proposals || []).map(p =>
               `- **${p.agent}** submitted a proposed diff (${(p.patch || '').length} characters). It was not applied to the main repository or merged.`
-            ).join('\\n') || 'No code patch was proposed.';
+            ).join(String.fromCharCode(10)) || 'No code patch was proposed.';
             const sandboxLink = `https://github.com/${owner}/${repo}/actions/runs/${context.runId}`;
             const taskBoard = (report.task_board || []).map(t =>
               `- **${t.id} · ${t.priority} · ${t.owner}** — ${t.title} [${t.status}]\n  Acceptance: ${t.acceptance_criteria}`
