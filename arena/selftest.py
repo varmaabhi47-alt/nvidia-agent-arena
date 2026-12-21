@@ -2,6 +2,7 @@ from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients
 from .research import format_research_context
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
+from .sandbox import validate_patch
 import inspect
 
 
@@ -59,6 +60,15 @@ def run_tests():
     assert len(legacy) == 1 and legacy[0]["owner"] == "red_team" and legacy[0]["priority"] == "normal"
     assert normalize_task_proposals([proposals[0]], "mission_commander", accepted) == []
     assert "500" in open("arena/cli.py", encoding="utf-8").read()
+    safe_diff = "diff --git a/arena/example.py b/arena/example.py\\n--- a/arena/example.py\\n+++ b/arena/example.py\\n@@ -1 +1 @@\\n-old\\n+new\\n"
+    assert validate_patch(safe_diff) == ["arena/example.py"]
+    for unsafe_path in ("arena/selftest.py", "../outside.py", "worker/index.js"):
+        unsafe_diff = safe_diff.replace("arena/example.py", unsafe_path)
+        try:
+            validate_patch(unsafe_diff)
+            raise AssertionError("Unsafe patch path must be rejected: " + unsafe_path)
+        except ValueError:
+            pass
     print("PASS: 13 outcome-owning agents across six divisions")
     print("PASS: first-principles five-step engineering discipline")
     print("PASS: flat, direct agent-to-agent routing")
@@ -71,6 +81,7 @@ def run_tests():
     print("PASS: bounded public-paper retrieval module and source-context formatting")
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
+    print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: offline self-test (no NVIDIA API calls)")
 
 
