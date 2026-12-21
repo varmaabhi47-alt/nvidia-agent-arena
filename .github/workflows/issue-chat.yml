@@ -71,10 +71,17 @@ jobs:
               `### ${m.from} → ${Array.isArray(m.to) ? m.to.join(', ') : m.to}${m.division ? ` · ${m.division}` : ''}\n\n${m.text}`
             ).join('\n\n');
             const summary = report.final_summary?.text || report.final_summary?.error || 'No mission review was produced.';
+            const taskBoard = (report.task_board || []).map(t =>
+              `- **${t.id} · ${t.priority} · ${t.owner}** — ${t.title} [${t.status}]\n  Acceptance: ${t.acceptance_criteria}`
+            ).join('\n') || 'No additional work packages were proposed.';
             let body = [
               '## NVIDIA Agent Arena — engineering organization',
               '',
               messages,
+              '',
+              '## Autonomous mission task board',
+              '',
+              taskBoard,
               '',
               '## Mission review',
               '',
