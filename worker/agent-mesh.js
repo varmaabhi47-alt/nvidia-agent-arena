@@ -155,6 +155,10 @@ export async function handleAgentInternal(request,env,url) {
       await env.DB.prepare("INSERT INTO agent_messages(message_id,job_id,from_agent,to_agent,message_type,content,created_at,delivery_status) VALUES(?,?,?,?,'agent_direct_message',?,?,'stored')")
         .bind(crypto.randomUUID(),jobId,from,recipient,content,now).run();
     }
+    await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'idle',?)").bind(from,now).run();
+    for(const recipient of recipients) {
+      await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'busy',?)").bind(recipient,now).run();
+    }
     const meta=await env.DB.prepare("SELECT agent_slug FROM agent_job_meta WHERE job_id=?").bind(jobId).first();
     const toLine=recipients.length?"\n↳ To: "+recipients.map(x=>x.replace(/_/g," ")).join(", "):"";
     try {
@@ -163,6 +167,14 @@ export async function handleAgentInternal(request,env,url) {
     } catch(error) {
       return json({ok:false,stored:true,delivery_error:String(error.message||error).slice(0,180)},502);
     }
+  }
+  if(request.method==="GET" && url.pathname==="/internal/agents/inbox") {
+    const agent=String(url.searchParams.get("agent")||"").toLowerCase();
+    const jobId=String(url.searchParams.get("job_id")||"");
+    if(!AGENT_IDS.includes(agent)||!/^[0-9a-f-]{36}$/i.test(jobId)) return json({error:"Valid agent and job_id are required."},400);
+    const rows=await env.DB.prepare("SELECT message_id,from_agent,to_agent,message_type,content,created_at,delivery_status FROM agent_messages WHERE job_id=? AND (to_agent=? OR from_agent=? OR from_agent='user') ORDER BY created_at ASC LIMIT 100")
+      .bind(jobId,agent,agent).all();
+    return json({agent,job_id:jobId,messages:rows.results||[]});
   }
   if(request.method==="GET" && url.pathname==="/internal/agents/status") {
     const rows=await env.DB.prepare("SELECT agent_id,status,updated_at FROM agent_presence ORDER BY agent_id").all();
