@@ -1,6 +1,10 @@
 name: Arena Telegram Mission
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/telegram-agent.yml"
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
@@ -28,7 +32,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Register Telegram webhook
-        if: inputs.register_webhook == true
+        if: github.event_name == 'push' || inputs.register_webhook == true
         env:
           ARENA_WORKER_URL: https://nvidia-agent-arena-chat.varmaabhi47.workers.dev
           TELEGRAM_INTERNAL_SECRET: ${{ secrets.TELEGRAM_INTERNAL_SECRET }}
@@ -65,7 +69,7 @@ jobs:
           PY
       - name: Claim one private queued mission
         id: claim
-        if: inputs.register_webhook != true
+        if: github.event_name != 'push' && inputs.register_webhook != true
         env:
           ARENA_WORKER_URL: https://nvidia-agent-arena-chat.varmaabhi47.workers.dev
           TELEGRAM_INTERNAL_SECRET: ${{ secrets.TELEGRAM_INTERNAL_SECRET }}
