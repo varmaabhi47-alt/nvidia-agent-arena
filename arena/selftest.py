@@ -124,7 +124,8 @@ def test_full_text_evidence_audit_and_oa_pdf_fetch():
         def __enter__(self): return self
         def __exit__(self, *args): return False
         def read(self, limit): return b"%PDF-1.4 test"
-    with patch.object(research.urllib.request, "urlopen", return_value=FakeResponse()):
+    from . import internet
+    with patch.object(internet._OPENER, "open", return_value=FakeResponse()):
         with patch.object(research, "PdfReader", FakeReader):
             with patch("arena.internet._validate_public_https", return_value=None):
                 fetched = fetch_open_access_full_text([{
