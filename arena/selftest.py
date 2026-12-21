@@ -109,7 +109,9 @@ def test_ranked_abstract_passage_retrieval():
 def run_tests():
     test_nvidia_client_single_budgeted_call()
     test_verbatim_citation_evidence_audit()
-    test_ranked_abstract_passage_retrieval()\n    test_report_quality_gates()\n    test_quality_benchmark_fixture()
+    test_ranked_abstract_passage_retrieval()
+    test_report_quality_gates()
+    test_quality_benchmark_fixture()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -170,7 +172,13 @@ def run_tests():
     assert len(legacy) == 1 and legacy[0]["owner"] == "red_team" and legacy[0]["priority"] == "normal"
     assert normalize_task_proposals([proposals[0]], "mission_commander", accepted) == []
     assert "default=1800" in open("arena/cli.py", encoding="utf-8").read()
-    safe_diff = "diff --git a/arena/example.py b/arena/example.py\n--- a/arena/example.py\n+++ b/arena/example.py\n@@ -1 +1 @@\n-old\n+new\n"
+    safe_diff = "diff --git a/arena/example.py b/arena/example.py
+--- a/arena/example.py
++++ b/arena/example.py
+@@ -1 +1 @@
+-old
++new
+"
     assert validate_patch(safe_diff) == ["arena/example.py"]
     mismatched_diff_header = safe_diff.replace("diff --git a/arena/example.py b/arena/example.py", "diff --git a/../escape.py b/../escape.py")
     try:
@@ -201,7 +209,9 @@ def run_tests():
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
     print("PASS: cited paper excerpts must match retrieved abstract text exactly")
-    print("PASS: ranked abstract passage retrieval is deterministic and source-linked")\n    print("PASS: report quality gates detect missing agent contributions and unqualified metric claims")\n    print("PASS: six-case JSONL report quality benchmark fixture parses")
+    print("PASS: ranked abstract passage retrieval is deterministic and source-linked")
+    print("PASS: report quality gates detect missing agent contributions and unqualified metric claims")
+    print("PASS: six-case JSONL report quality benchmark fixture parses")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
     print("PASS: full specialist swarm starts by default with reserved synthesis recovery")
