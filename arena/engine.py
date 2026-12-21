@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
 from .research import (search_papers, fetch_open_access_full_text, expand_openalex_citation_graph, search_transfer_prior_art, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, deduplicate_papers)
 from .internet import execute_tool_call, TOOL_CATALOG
-from .evaluation import evaluate_report
+from .evaluation import evaluate_report, enforce_evidence_first_summary
 from .evidence import append_verbatim_source_excerpts
 
 
@@ -576,6 +576,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
     if isinstance(final, dict) and final.get("status") == "ok":
         final["text"] = append_verbatim_source_excerpts(final.get("text", ""), report["research"].get("papers", []))
     report["final_summary"] = final
+    enforce_evidence_first_summary(report)
     report["inference_metrics"] = inference_metrics
     # Populate authoritative call counters before quality diagnostics consume them.
     report["calls_attempted"] = inference_metrics["requests_attempted"]
