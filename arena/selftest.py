@@ -340,10 +340,41 @@ def test_arxiv_search_relaxes_once_when_strict_query_is_empty():
     assert len(result["papers"]) == 1
     assert result["papers"][0]["source"] == "arXiv"
     assert [item["strategy"] for item in result["arxiv_search_attempts"]] == [
-        "strict_all_terms", "relaxed_any_terms"
+        "focused_all", "focused_any"
     ]
     assert result["arxiv_search_attempts"][0]["result_count"] == 0
     assert result["arxiv_search_attempts"][1]["result_count"] == 1
+
+
+def test_scholarly_search_uses_bounded_provider_fallbacks():
+    from . import research
+    empty = json.dumps({"results": [], "message": {"items": []}, "data": []}).encode()
+    crossref_hit = json.dumps({"message": {"items": [{
+        "DOI": "10.5555/fallback", "title": ["Durable task queues and crash recovery"],
+        "author": [{"given": "A", "family": "Researcher"}],
+        "published": {"date-parts": [[2024]]}, "URL": "https://doi.org/10.5555/fallback",
+        "abstract": "Durable task queues recover work after worker crashes using leases and idempotent execution."
+    }]}}).encode()
+    # OpenAlex and Semantic Scholar are empty; Crossref succeeds on its first focused query.
+    with patch.object(research, "_get", side_effect=[
+        empty, crossref_hit, empty,
+        b'<feed xmlns="http://www.w3.org/2005/Atom"></feed>',
+        b'<feed xmlns="http://www.w3.org/2005/Atom"></feed>',
+        b'<feed xmlns="http://www.w3.org/2005/Atom"></feed>',
+    ]) as mocked:
+        result = research.search_papers(
+            "Core research question\nHow can durable task queues and crash recovery "
+            "use leases and idempotent execution after worker crashes?\n"
+            "Required investigation\nDo not search this boilerplate.",
+            per_source=2,
+        )
+    assert mocked.call_count == 6
+    assert result["papers"]
+    assert result["papers"][0]["source"] == "Crossref"
+    assert "durable" in result["query_terms"]
+    assert "boilerplate" not in result["query_terms"]
+    assert any(item["source"] == "OpenAlex" and item["status"] == "ok"
+               for item in result["search_attempts"])
 
 
 def test_gap_driven_research_planning():
@@ -633,6 +664,7 @@ def test_failed_specialist_recovery_is_targeted_and_budgeted():
 def run_tests():
     test_cross_source_paper_identity_deduplication()
     test_arxiv_search_relaxes_once_when_strict_query_is_empty()
+    test_scholarly_search_uses_bounded_provider_fallbacks()
     test_nvidia_client_single_budgeted_call()
     test_pydantic_client_single_budgeted_call()
     test_verbatim_citation_evidence_audit()
@@ -680,11 +712,13 @@ def run_tests():
     assert not _is_repetitive_contribution("A distinct falsification experiment tests the competing causal mechanism using an independent baseline.", [])
     from .engine import call_budget_plan
     assert call_budget_plan(16) == {
-        "hard_limit": 16, "specialist_initial_slots": 12,
-        "specialist_recovery_reserve": 4, "synthesis_reserve": 0,
-        "synthesis_sections": 0,
+        "hard_limit": 16, "specialist_initial_slots": 11,
+        "specialist_recovery_reserve": 4, "protocol_repair_reserve": 1,
+        "synthesis_reserve": 0, "synthesis_sections": 0,
     }
     assert call_budget_plan(20)["specialist_recovery_reserve"] == 5
+    assert call_budget_plan(20)["protocol_repair_reserve"] == 2
+    assert call_budget_plan(20)["specialist_initial_slots"] == 13
     assert call_budget_plan(20)["hard_limit"] == 20
     focused_query = build_research_query(
         "NVIDIA Agent Arena Research Mission\nCore research question\n"
