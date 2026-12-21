@@ -412,10 +412,10 @@ async function telegramInternal(request, env, url) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const agentWebhookMatch = url.pathname.match(/^\/telegram\/agent\/([a-z_]+)$/);
-    if (agentWebhookMatch && request.method === "POST") return handleAgentWebhook(request, env, agentWebhookMatch[1]);
+    if (agentWebhookMatch && request.method === "POST") return handleAgentWebhook(request, env, agentWebhookMatch[1], ctx);
     if (url.pathname.startsWith("/internal/agents/")) return handleAgentInternal(request, env, url);
     if (url.pathname === "/telegram/webhook" && request.method === "POST") return telegramWebhook(request, env);
     if (url.pathname.startsWith("/internal/telegram/")) return telegramInternal(request, env, url);
