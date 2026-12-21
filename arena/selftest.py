@@ -161,8 +161,11 @@ def test_agent_protocol_rejects_truncated_json():
             return {"text": self.text, "finish_reason": "length", "attempts": [{"attempt": 1}]}
     valid = json.dumps({"message": "Specific finding.", "to": [], "tool_calls": [], "tasks": [],
                         "code_patch": "", "transfer_assessments": []})
-    parsed = run_agent_turn(FakeClient(valid), "science_intelligence", "Test task", [], "fake", 700)
+    parsed = run_agent_turn(FakeClient(valid), "science_intelligence", "Test task", [], "fake", 900)
     assert parsed["protocol_valid"] and parsed["message"] == "Specific finding."
+    sparse = run_agent_turn(FakeClient(json.dumps({"message": "A concise, distinct finding."})),
+                            "science_intelligence", "Test task", [], "fake", 900)
+    assert sparse["protocol_valid"] and sparse["to"] == [] and sparse["tasks"] == []
     truncated = run_agent_turn(FakeClient('{"message":"partial","to":["red_team"],"tasks":['),
                                "science_intelligence", "Test task", [], "fake", 500)
     assert not truncated["protocol_valid"]
@@ -205,8 +208,9 @@ def test_engine_inference_telemetry():
     assert metrics["total_tokens"] == 150 and metrics["max_concurrency"] == 1
     assert report["quality_diagnostics"]["checks"]["mission_call_budget"]["calls_attempted"] == 5
     assert report["calls_attempted"] == metrics["requests_attempted"] == len(transport.requested_token_caps)
-    assert max(transport.requested_token_caps) <= 700
-    assert transport.requested_token_caps[-1] == 700
+    assert max(transport.requested_token_caps) <= 1400
+    assert transport.requested_token_caps[-1] == 1400
+    assert transport.requested_token_caps[0] == 900
     assert report["call_accounting"]["matches"]
 
 

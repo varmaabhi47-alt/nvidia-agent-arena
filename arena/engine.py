@@ -305,9 +305,11 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
 
         call_error = None
         try:
+            # A bounded completion floor reduces incomplete JSON at the old 500-token default.
+            agent_output_tokens = min(1200, max(900, max_tokens))
             result = run_agent_turn(
                 client, role, task, report["conversation"],
-                models.get(role, model), max_tokens, owned_tasks=owned, research_context=research_context,
+                models.get(role, model), agent_output_tokens, owned_tasks=owned, research_context=research_context,
             )
             status = "ok"
         except Exception as exc:
@@ -461,9 +463,10 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
                 "status": "ok",
                 **run_coordinator(
                     client, task, report["conversation"], synthesis_model,
-                    max_tokens=max_tokens, task_board=report["task_board"],
+                    # Final synthesis receives its own compact, larger completion window.
+                    max_tokens=min(1600, max(1200, max_tokens * 2)), task_board=report["task_board"],
                     research_context=research_context,
-                    reasoning_budget=min(768, max(0, max_tokens - 256)),
+                    reasoning_budget=min(512, max(128, min(1600, max(1200, max_tokens * 2)) // 4)),
                     internet_tool_usage=report["internet_tools"],
                 ),
                 "synthesis_mode": "nvidia",
@@ -477,10 +480,10 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
                         "status": "ok",
                         **run_coordinator(
                             client, task, report["conversation"], synthesis_model,
-                            max_tokens=max(128, min(max_tokens, int(max_tokens * 0.7))),
+                            max_tokens=min(1200, max(900, max_tokens)),
                             task_board=report["task_board"],
                             research_context=research_context,
-                            reasoning_budget=min(384, max(0, int(max_tokens * 0.7) - 256)),
+                            reasoning_budget=min(384, max(128, min(1200, max(900, max_tokens)) // 4)),
                             recovery=True, internet_tool_usage=report["internet_tools"],
                         ),
                         "synthesis_mode": "nvidia_recovery",
