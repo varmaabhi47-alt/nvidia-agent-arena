@@ -301,6 +301,50 @@ def test_engine_inference_telemetry():
     assert report["call_accounting"]["matches"]
 
 
+def test_engine_repairs_malformed_agent_without_losing_successes():
+    from . import engine
+
+    class FakeTransport:
+        def __init__(self):
+            self.calls = 0
+        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None):
+            self.calls += 1
+            if self.calls == 1:
+                text = '{"message":"truncated"'
+            else:
+                text = json.dumps({
+                    "message": "A distinct specialist contribution with a concrete next step.",
+                    "to": [], "tool_calls": [], "tasks": [], "code_patch": "",
+                    "transfer_assessments": []
+                })
+            return {"text": text, "latency_seconds": 0.01, "prompt_tokens": 10,
+                    "completion_tokens": 20, "retry_count": 0, "finish_reason": "stop"}
+
+    models = {role: "fake-model" for role in (*ROLES, "judge")}
+    original_cwd = os.getcwd()
+    try:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            os.chdir(temp_dir)
+            with patch.object(engine, "search_papers", return_value={"papers": [], "errors": []}), \\
+                 patch.object(engine, "extract_research_gaps", return_value=[]), \\
+                 patch.object(engine, "search_gap_followups", return_value={"papers": [], "searches": [], "errors": []}), \\
+                 patch.object(engine, "discover_cross_field_candidates", return_value=[]), \\
+                 patch.object(engine, "audit_transfer_prior_art", return_value=[]), \\
+                 patch.object(engine, "retrieve_abstract_passages", return_value=[]), \\
+                 patch.object(engine, "execute_tool_call", return_value={"papers": [], "errors": ["offline fixture"]}):
+                transport = FakeTransport()
+                report = engine.execute(transport, "Run malformed-agent recovery regression", models,
+                                        max_calls=6, max_tokens=700)
+    finally:
+        os.chdir(original_cwd)
+
+    assert report["calls_attempted"] == 4
+    assert report["inference_metrics"]["retry_count"] == 1
+    assert len(report["conversation"]) == 3
+    assert all(item["status"] == "ok" and item["protocol_valid"] for item in report["conversation"])
+    assert len({item["from"] for item in report["conversation"]}) == 3
+
+
 def test_cross_source_paper_identity_deduplication():
     records = [
         {"source": "OpenAlex", "title": "A Neural Method!", "doi": "https://doi.org/10.1234/Example", "abstract": "Short."},
@@ -676,6 +720,7 @@ def run_tests():
     test_agent_protocol_rejects_truncated_json()
     test_tool_call_shape_normalization()
     test_engine_inference_telemetry()
+    test_engine_repairs_malformed_agent_without_losing_successes()
     test_ranked_abstract_passage_retrieval()
     test_report_quality_gates()
     test_quality_benchmark_fixture()
