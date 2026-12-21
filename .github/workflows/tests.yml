@@ -82,7 +82,7 @@ jobs:
 
   sandbox-verify:
     needs: live-arena
-    if: needs.live-arena.result == 'success'
+    if: always() && needs.live-arena.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
