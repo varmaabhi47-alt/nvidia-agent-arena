@@ -93,6 +93,7 @@ jobs:
               with open("telegram-task.json", "w", encoding="utf-8") as handle:
                   json.dump(job, handle)
               if job.get("checkpoint"):
+                  job["checkpoint"]["checkpoint_version"] = job.get("checkpoint_version")
                   with open("mission-checkpoint.json", "w", encoding="utf-8") as handle:
                       json.dump(job["checkpoint"], handle)
               value = "true"
