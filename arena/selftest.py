@@ -418,7 +418,9 @@ def run_tests():
     assert accepted[0]["owner"] == "test_engineer" and accepted[0]["priority"] == "high"
     assert len(legacy) == 1 and legacy[0]["owner"] == "red_team" and legacy[0]["priority"] == "normal"
     assert normalize_task_proposals([proposals[0]], "mission_commander", accepted) == []
-    assert "default=500" in open("arena/cli.py", encoding="utf-8").read()
+    cli_source = open("arena/cli.py", encoding="utf-8").read()
+    assert "choices=(6, 10, 12, 16), default=12" in cli_source
+    assert 'run.add_argument("--max-tokens", type=int, default=500)' in cli_source
     safe_diff = """diff --git a/arena/example.py b/arena/example.py
 --- a/arena/example.py
 +++ b/arena/example.py
