@@ -8,6 +8,12 @@ on:
         required: false
         type: string
         default: ""
+      backend:
+        description: "Inference transport to test with exactly one NVIDIA inference"
+        required: true
+        type: choice
+        options: ["openai", "pydantic_ai"]
+        default: "pydantic_ai"
 
 permissions:
   contents: read
@@ -23,11 +29,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install existing NVIDIA client
+      - name: Install NVIDIA client and PydanticAI adapter
         run: python -m pip install -r requirements.txt
       - name: Run exactly one NVIDIA inference request
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           NVIDIA_BASE_URL: https://integrate.api.nvidia.com/v1
           NVIDIA_TEST_MODEL: ${{ inputs.model }}
-        run: python -m arena.compat_smoke
+        run: python -m arena.compat_smoke --backend "${{ inputs.backend }}"
