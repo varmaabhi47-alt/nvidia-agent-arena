@@ -261,10 +261,14 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
     research_result["transfer_prior_art_audit"] = prior_art_audit
     retrieval_query = task + " " + " ".join(gap.get("statement", "") for gap in gaps)
     research_result["retrieved_passages"] = retrieve_abstract_passages(retrieval_query, merged_papers)
-    research_context = (format_research_context(research_result) + "\n\n" + format_gap_research_context(gaps, gap_links) + "\n\n" + format_cross_field_context(cross_field_candidates) + "\n\n" + format_transfer_prior_art_context(prior_art_audit))\n    shared_evidence_context, shared_evidence_registry = build_shared_evidence_context(merged_papers, max_refs=12)\n    if shared_evidence_context:\n        research_context += "\n\n" + shared_evidence_context
+    research_context = (format_research_context(research_result) + "\n\n" + format_gap_research_context(gaps, gap_links) + "\n\n" + format_cross_field_context(cross_field_candidates) + "\n\n" + format_transfer_prior_art_context(prior_art_audit))
+    shared_evidence_context, shared_evidence_registry = build_shared_evidence_context(merged_papers, max_refs=12)
+    if shared_evidence_context:
+        research_context += "\n\n" + shared_evidence_context
     report = {
         "task": task,
-        "research": research_result,\n        "shared_evidence_registry": shared_evidence_registry,
+        "research": research_result,
+        "shared_evidence_registry": shared_evidence_registry,
         "internet_tools": {"available": list(TOOL_CATALOG), "calls_used": 0, "max_calls": 12, "results": []},
         "started_at": datetime.now(timezone.utc).isoformat(),
         "models": models,
