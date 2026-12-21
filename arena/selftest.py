@@ -43,6 +43,7 @@ def run_tests():
     assert resolve_initial_agents("@team discuss this") == list(ACTIVE_ROLES)
     assert "integration_synthesizer" not in ACTIVE_ROLES
     assert required_specialists("Implement a bug fix in the code") == ["solution_designer", "test_engineer", "verification_engineer", "red_team"]
+    assert required_specialists("Please implement a narrow patch")
     assert required_specialists("Research this scientific question") == []
     assert resolve_initial_agents("@literature_scout find papers") == ["science_intelligence"]
     assert expand_recipients(["test_reliability", "red_team", "mission_commander", "integration_synthesizer"], "chief_engineer") == [
