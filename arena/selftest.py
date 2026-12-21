@@ -1,7 +1,7 @@
 import json
 import os
 import tempfile
-from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
+from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_json_object
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution
 from .research import (format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
 from .evidence import audit_citation_evidence
@@ -141,6 +141,14 @@ def test_report_quality_gates():
     assert not science_audit["scientific_sanity_passed"]
     assert len(science_audit["scientific_sanity_flags"]) >= 2
 
+
+
+def test_json_extractor_handles_braces_inside_strings():
+    raw = """```json
+{"message":"brace } inside string","to":[]}
+```"""
+    assert _extract_json_object(raw) == {"message": "brace } inside string", "to": []}
+    assert _extract_json_object('{"message":"truncated"') is None
 
 
 def test_agent_protocol_rejects_truncated_json():
@@ -342,6 +350,7 @@ def run_tests():
     test_nvidia_client_single_budgeted_call()
     test_pydantic_client_single_budgeted_call()
     test_verbatim_citation_evidence_audit()
+    test_json_extractor_handles_braces_inside_strings()
     test_agent_protocol_rejects_truncated_json()
     test_engine_inference_telemetry()
     test_ranked_abstract_passage_retrieval()
