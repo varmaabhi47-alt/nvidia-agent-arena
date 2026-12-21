@@ -61,7 +61,7 @@ def test_report_quality_gates():
     base = {
         "coordination": {"directly_addressed": ["science_intelligence", "red_team"]},
         "conversation": [
-            {"from": "science_intelligence", "status": "ok", "text": "Evidence [R1]: \\"A robust method improves retrieval accuracy under distribution shift.\\""},
+            {"from": "science_intelligence", "status": "ok", "text": "Evidence [R1]: \"A robust method improves retrieval accuracy under distribution shift.\""},
             {"from": "red_team", "status": "error", "text": "Could not complete."},
         ],
         "research": {"papers": [{"abstract": "A robust method improves retrieval accuracy under distribution shift."}]},
