@@ -147,19 +147,19 @@ Previous role mentions such as `@literature_scout`, `@lead_researcher`, and `@sk
 
 ## Call limits
 
-- 12 calls is the default mission ceiling.
-- 16 calls is the hard maximum supported by the CLI and GitHub issue-chat workflow.
+- 16 calls is the default mission ceiling.
+- 20 calls is the hard maximum supported by the manual research workflow; the Telegram issue-chat workflow remains separately capped at 16.
 - 10 or 6 calls are available for compact runs.
-- The ceiling includes specialist requests and final synthesis; it is a limit, not a target.
+- The ceiling includes specialist requests and targeted recovery. Final aggregation is deterministic and does not consume an NVIDIA call; the ceiling is a limit, not a target.
 - A larger ceiling does not increase NVIDIA's quota. Free-tier model quotas and rate limits vary.
 
 ## Important limitations
 
-- The agents are separate model API calls, not continuously thinking minds.
+- The agents are separate model API calls, not continuously thinking minds. Malformed specialist outputs are retried from a protected recovery reserve; mechanism-assessment recovery is prioritized.
 - Agents have bounded read-only web search, public page retrieval, scholarly metadata, public knowledge, GitHub discovery, and Hugging Face discovery. They do not yet download and inspect full paper PDFs, run experiments, or execute generated code. Agents can propose code and tests, but must not claim those were performed.
-- Treat outputs as hypotheses and plans until independently verified.
+- Research queries are extracted from the core research question, not the mission title or boilerplate. Search results must pass a stronger multi-term relevance filter.\n- Final aggregation is deterministic: it preserves specialist findings, lists assessed and unassessed transfer candidates, and attaches exact retrieved excerpts. It does not ask a long-context coordinator to summarize multiple chunks.\n- Treat outputs as hypotheses and plans until independently verified.
 - No paid-provider fallback, automatic billing, purchases, or background agent loop.
-- 500 is an application ceiling, not unlimited free inference.
+- The selected per-call output-token cap is passed through to the model request; 700 tokens is not an unlimited completion allowance.
 - Reports are retained as Actions artifacts for 7 days.
 - Never print, commit, or share the API key.
 
@@ -191,6 +191,6 @@ Telegram uses the official Bot API and the existing Cloudflare Worker as a webho
 4. Add the exact same `TELEGRAM_INTERNAL_SECRET` as a GitHub Actions repository secret. The existing `NVIDIA_API_KEY` secret is used by the runner.
 5. In GitHub → Actions → **Arena Telegram Mission** → Run workflow, set `register_webhook` to true and run it. This calls Telegram's `setWebhook` API from the Worker, so you do not need to expose the bot token in a browser URL.
 
-The bot accepts private text messages only. A GitHub Actions schedule checks for queued work every five minutes; this can introduce a short startup delay. `/start` and `/help` explain usage. Prefix a task with `@team` to ask the full specialist group, or mention a specialist such as `@red_team`; an ordinary message starts with Mission Commander. Missions are serialized and capped at 16 NVIDIA calls, including final synthesis. No automatic paid fallback is configured.
+The bot accepts private text messages only. A GitHub Actions schedule checks for queued work every five minutes; this can introduce a short startup delay. `/start` and `/help` explain usage. Prefix a task with `@team` to ask the full specialist group, or mention a specialist such as `@red_team`; an ordinary message starts with Mission Commander. Missions are serialized and capped at 16 NVIDIA calls, including targeted specialist recovery; deterministic final aggregation uses no extra NVIDIA call. No automatic paid fallback is configured.
 
 **Important:** Telegram's Bot API is free to use, but NVIDIA inference remains subject to NVIDIA's changing free-tier limits. Cloudflare D1 and Workers have free-tier limits. This is not an unlimited service. Do not add secrets to GitHub files or send the bot token in this chat.
