@@ -134,7 +134,10 @@ jobs:
               else:
                   with open(files[-1], encoding="utf-8") as handle:
                       report = json.load(handle)
-                  summary = report.get("final_summary", {}).get("text") or report.get("final_summary", {}).get("error") or "No final synthesis was produced."
+                  final = report.get("final_summary") or {}
+                  summary = (final.get("text") or "").strip()
+                  if final.get("status") != "ok" or not summary:
+                      raise RuntimeError("The mission produced no usable final synthesis; refusing to send research leads as an answer.")
                   papers = report.get("research", {}).get("papers", [])[:4]
                   refs = "\n\nResearch leads:\n" + "\n".join(
                       "[R%d] %s — %s" % (i + 1, p.get("title", "Untitled"), p.get("url", ""))
