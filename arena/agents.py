@@ -147,7 +147,7 @@ def run_coordinator(client, task, conversation, model, max_tokens=4096, task_boa
         "Produce a decisive, evidence-preserving synthesis, not another management round. "
         "Prioritize strongest findings, actionable design, evidence and citations, unresolved "
         "disagreements, risks, tests and next actions. Do not repeat every agent. "
-        "Label facts, inferences, proposals and unknowns. Never invent consensus, sources, tests "
+        "Label facts, inferences, proposals and unknowns. For every factual claim based on a supplied paper, include an Evidence [R#]: \"20-120 consecutive words copied verbatim from the supplied abstract\" line; never invent or paraphrase excerpts. If no exact support exists, mark the claim unverified. Abstract excerpts are not full-text verification. Never invent consensus, sources, tests "
         "or completed work. Cite supplied papers with exact [R#] labels. "
         "Keep the answer compact, structured and useful; aim for 700-1000 words."
     )
