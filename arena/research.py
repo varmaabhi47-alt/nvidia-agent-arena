@@ -298,12 +298,12 @@ def fetch_open_access_full_text(papers, max_papers=5, max_bytes=4000000, max_pag
             for retry in range(2):
                 attempted.append({"url": url, "attempt": retry + 1})
                 try:
-                    from .internet import _validate_public_https
+                    from .internet import _validate_public_https, _OPENER
                     _validate_public_https(url)
                     request = urllib.request.Request(
                         url, headers={"User-Agent": USER_AGENT, "Accept": "application/pdf,application/octet-stream"}
                     )
-                    with urllib.request.urlopen(request, timeout=18) as response:
+                    with _OPENER.open(request, timeout=18) as response:
                         final_url = normalize_open_access_url(response.geturl())
                         if final_url:
                             _validate_public_https(final_url)
