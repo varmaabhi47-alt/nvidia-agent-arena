@@ -188,7 +188,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         try:
             final = {
                 "status": "ok",
-                **run_coordinator(client, task, report["conversation"], models.get("judge", model), max_tokens),
+                **run_coordinator(client, task, report["conversation"], models.get("judge", model), max_tokens, report["task_board"]),
             }
         except Exception as exc:
             final = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
