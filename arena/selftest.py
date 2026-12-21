@@ -671,7 +671,7 @@ def run_tests():
     assert "task_board" in engine_source and "while pending" in engine_source
     assert "budget_plan" in engine_source and "build_deterministic_synthesis" in engine_source
     assert "SYNTHESIS SECTION" in engine_source and "research_acquisition_gate" in engine_source
-    assert "deterministic_evidence_preserving" in engine_source and "MANDATORY TARGETED RECOVERY" in engine_source
+    assert "deterministic_evidence_preserving" in engine_source and "MANDATORY SINGLE-CANDIDATE RECOVERY" in engine_source
     assert inspect.signature(execute).parameters["max_calls"].default == 16
     ordered = order_initial_agents("Investigate a scientific research question", list(ACTIVE_ROLES))
     assert "verification_engineer" in ordered[:10] and "red_team" in ordered[:10]
