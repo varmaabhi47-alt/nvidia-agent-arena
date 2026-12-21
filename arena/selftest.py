@@ -39,7 +39,8 @@ def test_pydantic_client_single_budgeted_call():
     import pydantic_ai
     from pydantic_ai.models import openai as pydantic_openai
     from pydantic_ai.profiles import openai as pydantic_profiles
-    from pydantic_ai.providers import openai_compatible
+    import importlib
+    openai_compatible = importlib.import_module("pydantic_ai.providers.openai_compatible")
 
     calls = {"run": 0, "closed": 0, "settings": None}
 
