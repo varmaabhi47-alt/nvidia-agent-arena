@@ -52,6 +52,16 @@ Apply `worker/agent-comms-schema.sql` to the same D1 database bound as `DB`. The
 
 Each bot uses `https://<worker-host>/telegram/agent/<role-slug>`. The endpoint checks the per-bot Telegram secret header and the existing user allowlist. Registration validates unique bot tokens and webhook secrets, and initializes presence for all 13 roles. Agent jobs are serialized using the existing D1 queue; they do not add another always-on server.
 
+## Automatic crash-recovery trigger
+
+After deploying the Worker code and applying all D1 migrations, open Cloudflare Dashboard → Workers & Pages → your Agent Arena Worker → Triggers → Cron Triggers and add:
+
+```text
+*/5 * * * *
+```
+
+The Worker `scheduled()` handler checks D1 and dispatches GitHub Actions only when a queued mission or expired lease is eligible. It records a four-minute dispatch cooldown to avoid duplicate workflow dispatches. No GitHub Actions cron runner is required. Cloudflare documents Cron Triggers as available on Workers Free; scheduled invocations count toward the Free request quota (100,000/day), and the handler performs only a small D1 check plus a GitHub dispatch when needed.
+
 ## User experience and collaboration
 
 - DM any bot after pressing Start for a persistent one-to-one chat with that specialist. Plain messages use one NVIDIA response and do not wake the full swarm. Use `/clear` to erase that specialist chat history, `/status` to inspect all 13 agents' presence (entries older than 15 minutes are marked stale), and `/mission your task` to launch the full 13-agent Arena.
@@ -65,4 +75,4 @@ Each bot uses `https://<worker-host>/telegram/agent/<role-slug>`. The endpoint c
 
 ## Cost and runtime
 
-The offline `python -m arena.quality_benchmark` suite tests evaluator regressions against canned cases without making NVIDIA calls. These checks validate protocol flags, citation-reference integrity, task-package completeness, execution errors and call budgets; they do not measure semantic correctness of model reasoning. No new paid service is introduced. The design uses the existing Cloudflare Worker/D1 and GitHub Actions. Incoming `/mission` messages dispatch the runner immediately. A lightweight five-minute GitHub Actions recovery scan is also enabled so a crashed mission can be reclaimed without waiting for another user message. It is not an always-on agent process. A personal one-to-one reply uses one NVIDIA inference request. A `/mission` uses 12 calls by default and can be configured up to 16; no workflow option permits a higher mission cap. Each call defaults to 500 output tokens.
+The offline `python -m arena.quality_benchmark` suite tests evaluator regressions against canned cases without making NVIDIA calls. These checks validate protocol flags, citation-reference integrity, task-package completeness, execution errors and call budgets; they do not measure semantic correctness of model reasoning. No new paid service is introduced. The design uses the existing Cloudflare Worker/D1 and GitHub Actions. Incoming `/mission` messages dispatch the runner immediately. A lightweight five-minute Cloudflare Cron Trigger checks D1 for queued jobs or expired leases and dispatches GitHub Actions only when work is due. It avoids idle GitHub runner polling. Cloudflare lists Cron Triggers on Workers Free; the trigger still counts against the Worker request quota. It is not an always-on agent process. A personal one-to-one reply uses one NVIDIA inference request. A `/mission` uses 12 calls by default and can be configured up to 16; no workflow option permits a higher mission cap. Each call defaults to 500 output tokens.
