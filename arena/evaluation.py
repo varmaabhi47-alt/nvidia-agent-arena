@@ -181,6 +181,10 @@ def evaluate_report(report):
         item for item in papers
         if item.get("title") and item.get("url")
         and (item.get("abstract") or item.get("open_access_pdf_url"))
+        and (
+            float(item.get("search_relevance_score", 0) or 0) >= 0.12
+            or len(item.get("search_relevance_terms", [])) >= 3
+        )
     ]
     source_acquisition_passed = bool((acquired_tool_results or indexed_sources) and len(indexed_sources) >= 3)
     checks = {
