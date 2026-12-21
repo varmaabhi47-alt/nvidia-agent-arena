@@ -8,8 +8,8 @@ from .agents import ROLES, run_agent_turn, run_coordinator
 
 def resolve_initial_agents(task):
     latest = task.rsplit("LATEST USER MESSAGE:", 1)[-1] if "LATEST USER MESSAGE:" in task else task
-    direct = [name for name in ROLES if re.search(r"@" + re.escape(name) + r"\\b", latest, re.I)]
-    if re.search(r"@team\\b", latest, re.I):
+    direct = [name for name in ROLES if re.search(r"@" + re.escape(name) + r"\b", latest, re.I)]
+    if re.search(r"@team\b", latest, re.I):
         return list(ROLES)
     return direct or ["lead_researcher"]
 
@@ -30,10 +30,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     # One opening message starts the conversation. From there, agents choose
     # recipients; the queue is a routing mechanism, not a prescribed round.
     # Direct mentions let the user address one specialist or the whole team.
-    direct = [name for name in ROLES if re.search(r"@" + re.escape(name) + r"\b", task, re.I)]
-    if re.search(r"@team\b", task, re.I):
-        direct = list(ROLES)
-    pending = deque(direct or ["lead_researcher"])
+    pending = deque(resolve_initial_agents(task))
     queued = set(pending)
     report["coordination"]["directly_addressed"] = list(pending)
     turns_by_agent = {role: 0 for role in ROLES}
