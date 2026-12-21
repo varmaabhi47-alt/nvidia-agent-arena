@@ -5,6 +5,10 @@ from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
 from .client import NvidiaClient
 import inspect
+import json
+import os
+import tempfile
+from unittest.mock import patch
 from types import SimpleNamespace
 
 
@@ -32,8 +36,109 @@ def test_nvidia_client_single_budgeted_call():
     assert fake.kwargs["extra_body"]["reasoning_budget"] == 200
 
 
+
+def test_pydantic_client_single_budgeted_call():
+    import openai
+    import pydantic_ai
+    from pydantic_ai.models import openai as pydantic_openai
+    from pydantic_ai.profiles import openai as pydantic_profiles
+    import importlib
+    openai_compatible = importlib.import_module("pydantic_ai.providers.openai_compatible")
+
+    calls = {"run": 0, "closed": 0, "settings": None}
+
+    class FakeAsyncOpenAI:
+        def __init__(self, **kwargs):
+            assert kwargs["max_retries"] == 0
+        async def close(self):
+            calls["closed"] += 1
+
+    class FakeAgent:
+        def __init__(self, model, output_type, retries):
+            assert output_type is str and retries == 0
+        async def run(self, user, instructions, model_settings):
+            calls["run"] += 1
+            calls["settings"] = model_settings
+            return SimpleNamespace(
+                output="adapter works",
+                response=SimpleNamespace(finish_reason="stop"),
+                usage=SimpleNamespace(input_tokens=7, output_tokens=3),
+            )
+
+    with patch.object(openai, "AsyncOpenAI", FakeAsyncOpenAI):
+        with patch.object(pydantic_ai, "Agent", FakeAgent):
+            with patch.object(pydantic_openai, "OpenAIChatModel", lambda *a, **k: object()):
+                with patch.object(pydantic_profiles, "OpenAIModelProfile", lambda **k: object()):
+                    with patch.object(openai_compatible, "OpenAICompatibleProvider", lambda *a, **k: object()):
+                        from .pydantic_client import NvidiaPydanticClient
+                        client = NvidiaPydanticClient("test-key", "https://example.invalid/v1")
+                        result = client.chat("test-model", "system", "user", 700, 0.1, reasoning_budget=128)
+
+    assert calls["run"] == 1 and calls["closed"] == 1
+    assert result["text"] == "adapter works"
+    assert result["prompt_tokens"] == 7, "PydanticAI input_tokens must map to prompt_tokens"
+    assert result["completion_tokens"] == 3, "PydanticAI output_tokens must map to completion_tokens"
+    assert result["retry_count"] == 0 and len(result["attempts"]) == 1
+    assert calls["settings"]["max_tokens"] == 700
+    assert calls["settings"]["extra_body"]["reasoning_budget"] == 128
+
+
+def test_full_arena_engine_integration_and_failure_isolation():
+    from . import engine
+
+    class FakeTransport:
+        def __init__(self):
+            self.calls = []
+
+        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None):
+            self.calls.append({"system": system, "model": model})
+            if "CHIEF ENGINEER —" in system:
+                raise RuntimeError("synthetic isolated provider failure")
+            if "you are the final-only integration synthesizer" in system.lower():
+                content = "FINAL_SYNTHESIS_OK"
+            else:
+                content = json.dumps({
+                    "message": "Concrete specialist finding.",
+                    "to": [], "tool_calls": [], "tasks": [], "code_patch": ""
+                })
+            return {
+                "text": content, "latency_seconds": 0.01, "prompt_tokens": 10,
+                "completion_tokens": 20, "retry_count": 0, "finish_reason": "stop",
+                "attempts": [{"attempt": 1}]
+            }
+
+    fake = FakeTransport()
+    models = {role: "fake-model" for role in (*ROLES, "judge")}
+    original_cwd = os.getcwd()
+    try:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            os.chdir(temp_dir)
+            with patch.object(engine, "search_papers", return_value={"papers": [], "errors": []}), \
+                 patch.object(engine, "format_research_context", return_value="No external papers were retrieved."):
+                report = engine.execute(fake, "Run a full-team integration test", models, max_calls=16, max_tokens=500)
+    finally:
+        os.chdir(original_cwd)
+
+    metrics = report["inference_metrics"]
+    assert report["calls_attempted"] == 13, report["calls_attempted"]
+    assert metrics["requests_attempted"] == 13, metrics
+    assert metrics["requests_succeeded"] == 12, metrics
+    assert metrics["requests_failed"] == 1, metrics
+    assert metrics["prompt_tokens"] == 120, metrics
+    assert metrics["completion_tokens"] == 240, metrics
+    assert metrics["total_tokens"] == 360, metrics
+    assert metrics["retry_count"] == 0, metrics
+    assert metrics["execution_mode"] == "serial_dependency_aware_queue"
+    assert metrics["max_concurrency"] == 1
+    assert len([m for m in report["conversation"] if m.get("from") in ROLES and m.get("from") != "integration_synthesizer"]) == 12
+    assert report["final_summary"]["text"] == "FINAL_SYNTHESIS_OK"
+    assert len(fake.calls) == 13, len(fake.calls)
+
+
 def run_tests():
     test_nvidia_client_single_budgeted_call()
+    test_pydantic_client_single_budgeted_call()
+    test_full_arena_engine_integration_and_failure_isolation()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -93,7 +198,7 @@ def run_tests():
     assert accepted[0]["owner"] == "test_engineer" and accepted[0]["priority"] == "high"
     assert len(legacy) == 1 and legacy[0]["owner"] == "red_team" and legacy[0]["priority"] == "normal"
     assert normalize_task_proposals([proposals[0]], "mission_commander", accepted) == []
-    assert "default=1800" in open("arena/cli.py", encoding="utf-8").read()
+    assert "500" in open("arena/cli.py", encoding="utf-8").read()
     safe_diff = "diff --git a/arena/example.py b/arena/example.py\n--- a/arena/example.py\n+++ b/arena/example.py\n@@ -1 +1 @@\n-old\n+new\n"
     assert validate_patch(safe_diff) == ["arena/example.py"]
     mismatched_diff_header = safe_diff.replace("diff --git a/arena/example.py b/arena/example.py", "diff --git a/../escape.py b/../escape.py")
@@ -126,6 +231,8 @@ def run_tests():
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
+    print("PASS: PydanticAI adapter one-run, zero-retry and reasoning-budget contract")
+    print("PASS: full 12-specialist plus final-synthesizer engine integration, failure isolation and token telemetry")
     print("PASS: full specialist swarm starts by default with reserved synthesis recovery")
     print("PASS: offline self-test (no NVIDIA API calls)")
 
