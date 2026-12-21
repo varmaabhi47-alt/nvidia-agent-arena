@@ -1,19 +1,17 @@
 import argparse
+import os
 import sys
 from .config import load_config
 from .agents import ROLES
 
 def choose_model(client):
-    models = list(client.client.models.list().data)
-    if not models:
-        raise RuntimeError("NVIDIA returned no models for this API key.")
-    excluded = ("embed", "rerank", "guard", "moderation", "reward", "safety")
-    candidates = [m.id for m in models if not any(term in m.id.lower() for term in excluded)]
-    if not candidates:
-        raise RuntimeError("No chat-capable model candidate was found in the NVIDIA model list.")
-    preferred = ("instruct", "llama", "qwen", "deepseek", "mixtral", "nemotron")
-    candidates.sort(key=lambda model: (not any(term in model.lower() for term in preferred), model.lower()))
-    return candidates[0]
+    # Avoid a separate NVIDIA model-list request on every mission. The selected
+    # model was verified in the live Arena run; allow an explicit override.
+    return os.getenv(
+        "ARENA_MODEL",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    ).strip()
+
 
 def main():
     parser = argparse.ArgumentParser(prog="nvidia-agent-arena")
