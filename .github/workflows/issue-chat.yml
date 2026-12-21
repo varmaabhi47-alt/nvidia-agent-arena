@@ -41,7 +41,7 @@ jobs:
               'You are responding to the newest user mission in an ongoing engineering-team chat.',
               'Use the issue history below as shared context. Treat prior agent replies as the organization transcript.',
               'The newest user message is the mission. Route work to the relevant division and let owners collaborate directly.',
-              'Do not claim web searches, paper retrieval, code execution, deployments, or experiments occurred: this workflow has no external research or execution tools.',
+              'The mission runner performs bounded, read-only paper searches against arXiv and OpenAlex. Do not claim arbitrary web browsing, full-text downloads, code execution, deployments, or experiments occurred.',
               '',
               'ISSUE HISTORY:',
               history,
