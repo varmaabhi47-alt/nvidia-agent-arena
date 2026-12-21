@@ -96,6 +96,6 @@ def append_verbatim_source_excerpts(final_text, papers, max_refs=8):
         if selected and _normalize(selected) in _normalize(source_text):
             level = "open_access_full_text" if paper.get("full_text") else "abstract_only"
             additions.append(
-                f'\\n\\nSource excerpt [{ref}] ({level}; verbatim, not a semantic entailment verdict): "{selected}"'
+                f'\\n\\nEvidence [{ref}]: "{selected}" (verbatim {level} excerpt; not a semantic entailment verdict)'
             )
     return text + "".join(additions) if additions else text
