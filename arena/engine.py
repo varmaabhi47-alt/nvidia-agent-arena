@@ -187,7 +187,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500, resume_state=Non
         inference_metrics = resume_state["inference_metrics"]
         followup_roles = set(resume_state.get("followup_roles", []))
         inflight = resume_state.get("inflight")
-        replaying_inflight = bool(inflight and inflight.get("phase") == "agent")
+        replaying_inflight = bool(resume_state.get("replay_pending") or (inflight and inflight.get("phase") == "agent"))
         if inflight and inflight.get("phase") == "agent":
             role = inflight["role"]
             turns_by_agent[role] = max(0, turns_by_agent.get(role, 0) - 1)
@@ -229,6 +229,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500, resume_state=Non
             "turns_by_agent": turns_by_agent, "calls_used": calls_used,
             "inference_metrics": inference_metrics,
             "followup_roles": list(followup_roles), "inflight": active,
+            "replay_pending": replaying_inflight,
             "finalized": stage == "mission_finalized",
             "final_summary": final if stage == "mission_finalized" else None,
         }
