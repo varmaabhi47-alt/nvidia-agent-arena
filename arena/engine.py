@@ -6,7 +6,7 @@ from collections import deque
 from datetime import datetime, timezone
 
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
-from .research import (search_papers, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, deduplicate_papers)
+from .research import (search_papers, fetch_open_access_full_text, expand_openalex_citation_graph, search_transfer_prior_art, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, deduplicate_papers)
 from .internet import execute_tool_call, TOOL_CATALOG
 from .evaluation import evaluate_report
 
@@ -189,10 +189,32 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
     model = models.get("mission_commander") or next(iter(models.values()))
     research_result = search_papers(task, per_source=5)
     primary_papers = list(research_result.get("papers", []))
+    citation_expansion = expand_openalex_citation_graph(primary_papers, per_paper=4, max_seed_papers=3)
+    primary_papers = deduplicate_papers(primary_papers + citation_expansion.get("papers", []))
+    research_result["citation_expansion"] = {
+        "added_papers": len(citation_expansion.get("papers", [])),
+        "errors": citation_expansion.get("errors", []),
+        "strategy": "OpenAlex forward citation expansion; max 3 seed papers x 4 citing works",
+    }
     gaps = extract_research_gaps(primary_papers, max_gaps=3)
     followup = search_gap_followups(gaps, per_source=2, max_gaps=3)
     merged_papers = deduplicate_papers(primary_papers + followup.get("papers", []))
     research_result["papers"] = merged_papers
+    for index, paper in enumerate(merged_papers, 1):
+        paper["reference"] = f"R{index}"
+    full_text_results = fetch_open_access_full_text(merged_papers, max_papers=5)
+    full_text_map = {item.get("reference"): item for item in full_text_results if item.get("status") == "fetched"}
+    for paper in merged_papers:
+        fetched_text = full_text_map.get(paper.get("reference"))
+        paper["full_text_status"] = "fetched" if fetched_text else next(
+            (item.get("status") for item in full_text_results if item.get("reference") == paper.get("reference")),
+            "not_attempted")
+        if fetched_text:
+            paper["full_text"] = fetched_text.get("text", "")
+            paper["full_text_source_url"] = fetched_text.get("source_url", "")
+    research_result["full_text_fetch"] = [
+        {key: value for key, value in item.items() if key != "text"} for item in full_text_results
+    ]
     research_result["research_gaps"] = gaps
     research_result["followup_searches"] = followup.get("searches", [])
     research_result["followup_errors"] = followup.get("errors", [])
@@ -212,6 +234,28 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
     research_result["gap_method_links"] = gap_links
     cross_field_candidates = discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k=5)
     research_result["cross_field_candidates"] = cross_field_candidates
+    targeted_prior_art = search_transfer_prior_art(cross_field_candidates, gaps, max_candidates=3, per_source=3)
+    papers_before_prior_art = len(merged_papers)
+    merged_papers = deduplicate_papers(merged_papers + targeted_prior_art.get("papers", []))
+    new_prior_art_papers = merged_papers[papers_before_prior_art:]
+    for index, paper in enumerate(merged_papers, 1):
+        paper["reference"] = f"R{index}"
+    extra_full_text = fetch_open_access_full_text(new_prior_art_papers, max_papers=3)
+    extra_text_map = {item.get("reference"): item for item in extra_full_text if item.get("status") == "fetched"}
+    for paper in new_prior_art_papers:
+        item = extra_text_map.get(paper.get("reference"))
+        paper["full_text_status"] = "fetched" if item else next(
+            (entry.get("status") for entry in extra_full_text if entry.get("reference") == paper.get("reference")),
+            "not_attempted")
+        if item:
+            paper["full_text"] = item.get("text", "")
+            paper["full_text_source_url"] = item.get("source_url", "")
+    research_result["papers"] = merged_papers
+    research_result["targeted_prior_art_searches"] = targeted_prior_art.get("searches", [])
+    research_result["targeted_prior_art_errors"] = targeted_prior_art.get("errors", [])
+    research_result["full_text_fetch"].extend([
+        {key: value for key, value in item.items() if key != "text"} for item in extra_full_text
+    ])
     prior_art_audit = audit_transfer_prior_art(cross_field_candidates, gaps, merged_papers)
     research_result["transfer_prior_art_audit"] = prior_art_audit
     retrieval_query = task + " " + " ".join(gap.get("statement", "") for gap in gaps)

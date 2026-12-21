@@ -5,6 +5,7 @@ from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_jso
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution
 from .research import (canonical_paper_key, deduplicate_papers, format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
 from .evidence import audit_citation_evidence
+from .research import fetch_open_access_full_text, expand_openalex_citation_graph
 from .evaluation import audit_metric_claims, audit_transfer_assessments, audit_synthesis_claims, evaluate_report
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
@@ -107,6 +108,76 @@ def test_verbatim_citation_evidence_audit():
     audit = audit_citation_evidence(report)
     assert not audit["passed"] and audit["invalid_excerpts"]
 
+
+
+def test_full_text_evidence_audit_and_oa_pdf_fetch():
+    from . import research
+    class FakePage:
+        def extract_text(self):
+            return "The full paper reports a reproducible validation method across independent datasets."
+    class FakeReader:
+        def __init__(self, stream, strict=False):
+            self.pages = [FakePage()]
+    class FakeResponse:
+        headers = {"Content-Type": "application/pdf"}
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self, limit): return b"%PDF-1.4 test"
+    with patch.object(research.urllib.request, "urlopen", return_value=FakeResponse()):
+        with patch.object(research, "PdfReader", FakeReader):
+            fetched = fetch_open_access_full_text([{
+                "reference": "R1", "open_access_pdf_url": "https://repository.example/open-paper.pdf"
+            }])
+    assert fetched[0]["status"] == "fetched"
+    report = {
+        "research": {"papers": [{"abstract": "Short abstract.", "full_text": fetched[0]["text"]}]},
+        "conversation": [{
+            "from": "science_intelligence", "status": "ok",
+            "text": 'Evidence [R1]: "The full paper reports a reproducible validation method across independent datasets."'
+        }],
+        "final_summary": {"status": "skipped"}
+    }
+    audit = audit_citation_evidence(report)
+    assert audit["passed"] and audit["evidence_registry"][0]["evidence_level"] == "open_access_full_text"
+    report["research"]["papers"][0]["full_text"] = "A different paper body."
+    assert not audit_citation_evidence(report)["passed"]
+
+
+def test_multisource_and_citation_expansion():
+    from . import research
+    openalex = json.dumps({"results": [{
+        "id": "https://openalex.org/W123", "doi": "https://doi.org/10.1000/seed",
+        "title": "Cross domain research methods", "publication_year": 2024,
+        "authorships": [], "abstract_inverted_index": None,
+        "primary_location": {"landing_page_url": "https://example.org/seed"},
+        "best_oa_location": {"pdf_url": "https://example.org/seed.pdf"},
+        "cited_by_api_url": "https://api.openalex.org/works?filter=cites:W123"
+    }]}).encode()
+    crossref = json.dumps({"message": {"items": [{
+        "DOI": "10.1000/crossref", "title": ["Cross domain research methods from Crossref"],
+        "author": [], "published": {"date-parts": [[2023]]},
+        "URL": "https://doi.org/10.1000/crossref"
+    }]}}).encode()
+    semantic = json.dumps({"data": [{
+        "title": "Cross domain methods from Semantic Scholar", "year": 2022,
+        "authors": [], "abstract": "A distinct method for scientific evidence retrieval.",
+        "externalIds": {"DOI": "10.1000/s2"}, "url": "https://www.semanticscholar.org/paper/abc",
+        "openAccessPdf": {"url": "https://repository.example/s2.pdf"}, "citationCount": 4
+    }]}).encode()
+    with patch.object(research, "_get", side_effect=[
+        openalex, crossref, semantic, b'<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
+    ]):
+        found = research.search_papers("cross domain research methods", per_source=2)
+    sources = {source for paper in found["papers"] for source in paper.get("sources", [])}
+    assert {"OpenAlex", "Crossref", "Semantic Scholar"}.issubset(sources)
+    citing = json.dumps({"results": [{
+        "id": "https://openalex.org/W456", "doi": "https://doi.org/10.1000/citing",
+        "title": "A citing method paper", "publication_year": 2025,
+        "abstract_inverted_index": None, "best_oa_location": {"pdf_url": ""}
+    }]}).encode()
+    with patch.object(research, "_get", return_value=citing):
+        expanded = expand_openalex_citation_graph(found["papers"], per_paper=1, max_seed_papers=1)
+    assert expanded["papers"] and expanded["papers"][0]["citation_relation"] == "cites_seed"
 
 
 def test_report_quality_gates():
@@ -243,9 +314,13 @@ def test_arxiv_search_relaxes_once_when_strict_query_is_empty():
         b'</entry></feed>'
     )
     openalex_empty = json.dumps({"results": []}).encode()
-    with patch.object(research, "_get", side_effect=[openalex_empty, empty_feed, fallback_feed]) as mocked:
+    crossref_empty = json.dumps({"message": {"items": []}}).encode()
+    semantic_empty = json.dumps({"data": []}).encode()
+    with patch.object(research, "_get", side_effect=[
+        openalex_empty, crossref_empty, semantic_empty, empty_feed, fallback_feed
+    ]) as mocked:
         result = research.search_papers("neural retrieval sparse documents", per_source=2)
-    assert mocked.call_count == 3
+    assert mocked.call_count == 5
     assert len(result["papers"]) == 1
     assert result["papers"][0]["source"] == "arXiv"
     assert [item["strategy"] for item in result["arxiv_search_attempts"]] == [
@@ -415,6 +490,8 @@ def run_tests():
     test_nvidia_client_single_budgeted_call()
     test_pydantic_client_single_budgeted_call()
     test_verbatim_citation_evidence_audit()
+    test_full_text_evidence_audit_and_oa_pdf_fetch()
+    test_multisource_and_citation_expansion()
     test_json_extractor_handles_braces_inside_strings()
     test_agent_protocol_rejects_truncated_json()
     test_engine_inference_telemetry()

@@ -41,15 +41,18 @@ def audit_citation_evidence(report):
             quote_refs.add(ref)
             paper = sources.get(ref)
             abstract = _normalize((paper or {}).get("abstract", ""))
+            full_text = _normalize((paper or {}).get("full_text", ""))
             normalized_excerpt = _normalize(excerpt)
             word_count = len(re.findall(r"\b[\w'-]+\b", excerpt))
-            valid = bool(paper and normalized_excerpt and normalized_excerpt in abstract and 8 <= word_count <= 120)
+            full_text_match = bool(full_text and normalized_excerpt and normalized_excerpt in full_text)
+            abstract_match = bool(abstract and normalized_excerpt and normalized_excerpt in abstract)
+            valid = bool(paper and (full_text_match or abstract_match) and 8 <= word_count <= 120)
             record = {
                 "author": author,
                 "reference": ref,
                 "excerpt": excerpt.strip()[:700],
                 "verbatim_match": valid,
-                "evidence_level": "abstract_only" if valid else "unverified",
+                "evidence_level": "open_access_full_text" if full_text_match else ("abstract_only" if abstract_match else "unverified"),
             }
             checked.append(record)
             if not valid:
@@ -59,7 +62,7 @@ def audit_citation_evidence(report):
 
     return {
         "type": "verbatim_citation_evidence_audit",
-        "scope": "retrieved abstract text only; no semantic entailment or full-text verification",
+        "scope": "verbatim match against retrieved open-access full text when available, otherwise abstract; semantic entailment is not established",
         "passed": not missing and not invalid,
         "checked_excerpts": len(checked),
         "valid_excerpts": sum(1 for item in checked if item["verbatim_match"]),
