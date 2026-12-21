@@ -277,9 +277,9 @@ def fetch_open_access_full_text(papers, max_papers=5, max_bytes=4000000, max_pag
             paper.get("pdf_url", ""),
         ]
         paper_url = str(paper.get("url") or "")
-        if re.search(r"(?i)\\.pdf(?:$|[?#])", paper_url):
+        if re.search(r"(?i)\.pdf(?:$|[?#])", paper_url):
             raw_urls.append(paper_url)
-        match = re.search(r"arxiv\\.org/(?:abs|pdf)/([0-9]{4}\\.[0-9]{4,5})(?:v[0-9]+)?", paper_url, re.I)
+        match = re.search(r"arxiv\.org/(?:abs|pdf)/([0-9]{4}\.[0-9]{4,5})(?:v[0-9]+)?", paper_url, re.I)
         if match:
             paper_id = match.group(1)
             raw_urls.extend([
@@ -298,11 +298,15 @@ def fetch_open_access_full_text(papers, max_papers=5, max_bytes=4000000, max_pag
             for retry in range(2):
                 attempted.append({"url": url, "attempt": retry + 1})
                 try:
+                    from .internet import _validate_public_https
+                    _validate_public_https(url)
                     request = urllib.request.Request(
                         url, headers={"User-Agent": USER_AGENT, "Accept": "application/pdf,application/octet-stream"}
                     )
                     with urllib.request.urlopen(request, timeout=18) as response:
                         final_url = normalize_open_access_url(response.geturl())
+                        if final_url:
+                            _validate_public_https(final_url)
                         content_type = str(response.headers.get("Content-Type", "")).lower()
                         payload = response.read(max_bytes + 1)
                     if not final_url:
