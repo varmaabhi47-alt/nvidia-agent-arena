@@ -58,6 +58,13 @@ def main():
         print(message["text"])
     print("\n=== COORDINATOR SUMMARY ===\n")
     print(report["final_summary"].get("text", report["final_summary"].get("error", "Not available")))
+    print("\n=== AUTONOMOUS MISSION TASK BOARD ===")
+    if report["task_board"]:
+        for item in report["task_board"]:
+            print(f'[{item["id"]}] {item["priority"].upper()} | {item["owner"]} | {item["status"]} | {item["title"]}')
+            print("  Acceptance:", item["acceptance_criteria"])
+    else:
+        print("No additional work packages were proposed.")
     print("\nCalls attempted:", report["calls_attempted"])
     print("Duration:", report["duration_seconds"], "seconds")
     print("Conversation ended:", report["coordination"]["stop_reason"])
