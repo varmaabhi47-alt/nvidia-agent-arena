@@ -11,10 +11,25 @@ from .internet import execute_tool_call, TOOL_CATALOG
 from .evaluation import evaluate_report
 
 
+ACTIVE_ROLES = tuple(role for role in ROLES if role != "integration_synthesizer")
+FINAL_ONLY_ROLES = {"integration_synthesizer"}
+
+
+def is_implementation_task(task):
+    return bool(re.search(r"\\b(implement|implementation|code change|bug fix|fix this|modify the code|write code|refactor|patch)\\b", task, re.I))
+
+
+def required_specialists(task):
+    # Reserve concrete build and independent review capacity for implementation missions.
+    if is_implementation_task(task):
+        return ["solution_designer", "test_engineer", "verification_engineer", "red_team"]
+    return []
+
+
 def resolve_initial_agents(task):
     latest = task.rsplit("LATEST USER MESSAGE:", 1)[-1] if "LATEST USER MESSAGE:" in task else task
     if re.search(r"@team\b", latest, re.I):
-        return list(ROLES)
+        return list(ACTIVE_ROLES)
     selected = []
     for name in ROLES:
         if re.search(r"@" + re.escape(name) + r"\b", latest, re.I):
@@ -25,7 +40,8 @@ def resolve_initial_agents(task):
     for alias, canonical in ROLE_ALIASES.items():
         if re.search(r"@" + re.escape(alias) + r"\b", latest, re.I):
             selected.append(canonical)
-    return list(dict.fromkeys(selected)) or ["mission_commander"]
+    selected = [role for role in dict.fromkeys(selected) if role not in FINAL_ONLY_ROLES]
+    return selected or ["mission_commander"]
 
 
 def expand_recipients(recipients, current_role):
@@ -38,7 +54,8 @@ def expand_recipients(recipients, current_role):
             expanded.extend(DIVISIONS[recipient])
         elif recipient in ROLES:
             expanded.append(recipient)
-    return list(dict.fromkeys(role for role in expanded if role != current_role))
+    # One commander at the top; no upward routing or intermediate-manager loops.
+    return list(dict.fromkeys(role for role in expanded if role != current_role and role not in {"mission_commander", "integration_synthesizer"}))
 
 
 def normalize_task_proposals(proposals, created_by, existing_tasks):
@@ -98,14 +115,15 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         "task_board": [],
         "code_change_proposals": [],
         "organization": {
-            "style": "flat, division-based, outcome ownership",
+            "style": "minimal two-level: one mission commander, flat specialists; final synthesis is separate",
             "divisions": DIVISIONS,
-            "agent_roster": list(ROLES),
+            "agent_roster": list(ACTIVE_ROLES),
+            "final_synthesis_role": "integration_synthesizer (final-only)",
         },
         "coordination": {
-            "style": "agent-directed collaboration with bounded autonomous task planning",
+            "style": "one mission commander plus flat specialists; direct specialist collaboration; no management loops",
             "turn_limit": max_calls - 1,
-            "agent_roster": list(ROLES),
+            "agent_roster": list(ACTIVE_ROLES),
             "directly_addressed": [],
             "autonomy": "within this user-triggered mission only",
         },
@@ -116,10 +134,14 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     report["coordination"]["directly_addressed"] = [role for role, _ in pending]
     turns_by_agent = {role: 0 for role in ROLES}
     calls_used = 0
+    visited = set()
 
     while pending and calls_used < max_calls - 1:
         role, task_id = pending.popleft()
         queued.discard(role)
+        if role in visited or role in FINAL_ONLY_ROLES:
+            continue
+        visited.add(role)
         turns_by_agent[role] += 1
 
         owned = [
@@ -215,8 +237,16 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                 pending.append((proposal["owner"], new_id))
                 queued.add(proposal["owner"])
 
+        # Implementation missions always get a designer and independent test, verification,
+        # and adversarial review. This deterministic reserve prevents leadership-only loops.
+        if role == "mission_commander":
+            for specialist in required_specialists(task):
+                if specialist not in visited and specialist not in queued:
+                    pending.append((specialist, None))
+                    queued.add(specialist)
+
         for recipient in recipients:
-            if recipient not in queued:
+            if recipient not in visited and recipient not in queued:
                 pending.append((recipient, None))
                 queued.add(recipient)
 
