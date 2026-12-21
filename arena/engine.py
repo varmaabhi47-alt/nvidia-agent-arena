@@ -472,6 +472,29 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
             "validation_errors": result.get("contract_errors", []),
         })
 
+        # One targeted same-specialist retry is reserved when transfer candidates were
+        # identified but the mechanism engineer omitted one or more structured assessments.
+        if role == "mechanism_engineer" and turns_by_agent[role] < 2 and role not in queued:
+            candidates = report["research"].get("cross_field_candidates", [])
+            assessed = {
+                (item.get("gap_id"), item.get("method_reference"))
+                for message in report["conversation"]
+                for item in message.get("transfer_assessments", [])
+                if isinstance(item, dict)
+            }
+            missing_candidates = [
+                item for item in candidates
+                if (item.get("gap_id"), item.get("method_reference")) not in assessed
+            ]
+            if missing_candidates:
+                report["coordination"]["transfer_assessment_recovery_candidates"] = [
+                    {"gap_id": item.get("gap_id"), "method_reference": item.get("method_reference")}
+                    for item in missing_candidates
+                ]
+                pending.append((role, "transfer-assessment-recovery"))
+                queued.add(role)
+                followup_roles.add(role)
+
         # One bounded, separately budget-counted retry for malformed structured output.
         if status == "error" and result.get("protocol_valid") is False and turns_by_agent[role] < 2 and role not in queued:
             pending.append((role, task_id))
