@@ -209,6 +209,34 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     report["coordination"]["directly_addressed"] = [role for role, _ in pending]
     turns_by_agent = {role: 0 for role in ROLES}
     calls_used = 0
+    inference_metrics = {
+        "requests_attempted": 0, "requests_succeeded": 0, "requests_failed": 0,
+        "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+        "latency_seconds_total": 0.0, "retry_count": 0, "calls": [],
+        "execution_mode": "serial_dependency_aware_queue", "max_concurrency": 1,
+    }
+
+    def record_inference(agent, result=None, error=None):
+        inference_metrics["requests_attempted"] += 1
+        entry = {"agent": agent}
+        if error is not None:
+            inference_metrics["requests_failed"] += 1
+            entry["error"] = str(error)[:300]
+        else:
+            inference_metrics["requests_succeeded"] += 1
+            for key in ("prompt_tokens", "completion_tokens"):
+                value = result.get(key)
+                entry[key] = value
+                if isinstance(value, (int, float)):
+                    inference_metrics[key] += int(value)
+            entry["latency_seconds"] = result.get("latency_seconds")
+            entry["retry_count"] = int(result.get("retry_count", 0) or 0)
+            inference_metrics["latency_seconds_total"] += float(result.get("latency_seconds") or 0)
+            inference_metrics["retry_count"] += entry["retry_count"]
+        inference_metrics["total_tokens"] = inference_metrics["prompt_tokens"] + inference_metrics["completion_tokens"]
+        inference_metrics["calls"].append(entry)
+        return result
+
     followup_roles = set()
 
     # Reserve two requests for final synthesis plus one compact recovery attempt.
@@ -227,6 +255,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         for item in owned:
             item["status"] = "in_progress"
 
+        call_error = None
         try:
             result = run_agent_turn(
                 client, role, task, report["conversation"],
@@ -234,8 +263,10 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             )
             status = "ok"
         except Exception as exc:
+            call_error = exc
             result = {"message": f"{type(exc).__name__}: {exc}", "to": [], "tasks": [], "protocol_valid": False}
             status = "error"
+        record_inference(role, result if call_error is None else None, call_error)
 
         if status == "ok" and not str(result.get("message", "")).strip():
             status = "error"
@@ -364,12 +395,15 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                 "status": "ok",
                 **run_coordinator(
                     client, task, report["conversation"], synthesis_model,
-                    max_tokens=4096, task_board=report["task_board"],
+                    max_tokens=1800, task_board=report["task_board"],
                     research_context=research_context, reasoning_budget=768,
+                    internet_tool_usage=report["internet_tools"],
                 ),
                 "synthesis_mode": "nvidia",
             }
+            record_inference("integration_synthesizer", final)
         except Exception as first_error:
+            record_inference("integration_synthesizer", error=first_error)
             calls_used += 1
             if calls_used < max_calls:
                 try:
@@ -377,14 +411,16 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                         "status": "ok",
                         **run_coordinator(
                             client, task, report["conversation"], synthesis_model,
-                            max_tokens=3072, task_board=report["task_board"],
+                            max_tokens=1400, task_board=report["task_board"],
                             research_context=research_context, reasoning_budget=384,
-                            recovery=True,
+                            recovery=True, internet_tool_usage=report["internet_tools"],
                         ),
                         "synthesis_mode": "nvidia_recovery",
                         "first_attempt_error": str(first_error)[:400],
                     }
+                    record_inference("integration_synthesizer", final)
                 except Exception as second_error:
+                    record_inference("integration_synthesizer", error=second_error)
                     final = {
                         "status": "ok",
                         "text": build_deterministic_synthesis(task, report["conversation"], second_error),
@@ -405,8 +441,10 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             calls_used += 1
 
     report["final_summary"] = final
-    report["quality_diagnostics"] = evaluate_report(report)
+    report["inference_metrics"] = inference_metrics
+    # Populate authoritative call counters before quality diagnostics consume them.
     report["calls_attempted"] = calls_used
+    report["quality_diagnostics"] = evaluate_report(report)
     report["duration_seconds"] = round(time.perf_counter() - started, 3)
     report["finished_at"] = datetime.now(timezone.utc).isoformat()
     os.makedirs("runs", exist_ok=True)
