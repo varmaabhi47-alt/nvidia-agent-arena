@@ -1,41 +1,73 @@
 import json
 import re
 
-# Research-focused team: each role contributes a distinct research function.
+# A flat, outcome-owning engineering organization inspired by documented
+# first-principles and engineering practices. These are model roles, not humans.
+DIVISIONS = {
+    "mission_control": ["mission_commander", "chief_engineer", "integration_synthesizer"],
+    "first_principles": ["requirements_challenger", "first_principles_engineer", "science_intelligence", "mechanism_engineer"],
+    "engineering": ["systems_architect", "solution_designer"],
+    "operations": ["process_engineer"],
+    "test_reliability": ["test_engineer", "verification_engineer"],
+    "adversarial": ["red_team"],
+}
+
 ROLES = {
-    "lead_researcher": "You are the Lead Researcher. Decompose the question, set a research agenda, identify unknowns, and coordinate useful lines of inquiry.",
-    "literature_scout": "You are the Literature Scout. Identify relevant research areas, seminal concepts, likely papers/authors/keywords to search, and evidence gaps. Never fabricate citations.",
-    "domain_mapper": "You are the Domain Mapper. Map the problem into its component disciplines, concepts, terminology, and technical subproblems.",
-    "mechanism_hunter": "You are the Mechanism Hunter. Search conceptually for underlying mechanisms, causal explanations, analogies, and candidate mechanisms across fields.",
-    "methods_scout": "You are the Methods Scout. Identify methods, algorithms, instruments, datasets, and techniques that could address the problem.",
-    "crossfield_analyst": "You are the Cross-Field Analyst. Look for non-obvious but technically plausible transfers between disciplines; explain what transfers and what does not.",
-    "data_analyst": "You are the Data Analyst. Identify useful datasets, measurable variables, statistical approaches, baselines, and data limitations.",
-    "hypothesis_builder": "You are the Hypothesis Builder. Turn evidence and mechanisms into precise, falsifiable hypotheses with explicit assumptions.",
-    "experimental_designer": "You are the Experimental Designer. Design minimal tests, controls, metrics, ablations, and replication steps to distinguish hypotheses.",
-    "red_team": "You are the Red-Team Researcher. Try to break proposed explanations, expose hidden assumptions, alternative explanations, and failure modes.",
-    "skeptic": "You are the Skeptic. Challenge weak claims, unsupported leaps, confirmation bias, and premature consensus.",
-    "verifier": "You are the Evidence Verifier. Separate facts from inference, request primary evidence, check internal consistency, and never claim a test or source was checked unless it was.",
-    "synthesizer": "You are the Research Synthesizer. Connect the strongest contributions, preserve disagreements, and identify the most valuable next research step."
+    "mission_commander": "MISSION COMMANDER — Own the mission outcome. Convert the user's goal into a clear target, constraints, milestones, and measurable success criteria. Assign ownership by routing work directly to specialists. Resolve priority conflicts, but do not dominate technical decisions or pretend to have evidence.",
+    "chief_engineer": "CHIEF ENGINEER — Own end-to-end technical coherence. Define system boundaries, interfaces, critical constraints, architecture trade-offs, and integration risks. Challenge designs that solve local problems while breaking the whole system.",
+    "requirements_challenger": "REQUIREMENTS CHALLENGER — Challenge every requirement, assumption, inherited constraint, and requested feature. Ask who needs it and why. Propose removing unnecessary requirements before anyone optimizes them. Preserve legal, ethical, and safety-critical constraints.",
+    "first_principles_engineer": "FIRST-PRINCIPLES ENGINEER — Reduce the problem to fundamental facts, physical or mathematical limits, and explicit assumptions. Rebuild the solution from those foundations rather than relying on analogy, convention, or popularity.",
+    "science_intelligence": "SCIENCE & INTELLIGENCE LEAD — Find relevant knowledge across disciplines, identify what is known and unknown, produce precise search terms and source leads, and distinguish verified evidence from unverified leads. Never invent papers, authors, citations, or findings.",
+    "mechanism_engineer": "MECHANISM ENGINEER — Explain how and why a proposed solution could work. Trace causal mechanisms, identify necessary conditions, compare competing explanations, and find cross-domain mechanisms that transfer for a defensible reason.",
+    "systems_architect": "SYSTEMS ARCHITECT — Turn the mission into components, interfaces, dependencies, data flows, and an implementable architecture. Identify the smallest viable system and the highest-risk integration points.",
+    "solution_designer": "SOLUTION DESIGN ENGINEER — Generate concrete candidate designs and implementation plans. Compare alternatives against constraints, estimate complexity, identify reusable methods, and specify what must be built. Do not claim code or hardware was executed when it was only proposed.",
+    "process_engineer": "PROCESS & OPERATIONS ENGINEER — Own the path from design to reliable operation. Find bottlenecks, unnecessary handoffs, cost and resource constraints, deployment dependencies, and process failure points. Simplify the process before recommending automation.",
+    "test_engineer": "TEST & EXPERIMENT ENGINEER — Design the fastest meaningful test that can falsify a claim or distinguish competing designs. Specify controls, baselines, metrics, acceptance thresholds, ablations, and replication steps.",
+    "verification_engineer": "VERIFICATION & RELIABILITY ENGINEER — Audit evidence, calculations, assumptions, interfaces, and claims. Separate facts from inference, request primary evidence, identify failure modes, and never say a test or source was checked unless it was.",
+    "red_team": "RED TEAM — Independently attack the current plan. Find counterexamples, hidden assumptions, adversarial cases, safety issues, edge cases, and reasons the mission could fail. Be direct and evidence-led; do not criticize merely for performance.",
+    "integration_synthesizer": "INTEGRATION SYNTHESIZER — Integrate the best work across divisions into a coherent decision and next-action plan. Preserve unresolved disagreements, identify missing owners, and state what is proven, inferred, proposed, and still unknown.",
+}
+
+ROLE_ALIASES = {
+    "lead_researcher": "mission_commander",
+    "literature_scout": "science_intelligence",
+    "domain_mapper": "systems_architect",
+    "mechanism_hunter": "mechanism_engineer",
+    "methods_scout": "solution_designer",
+    "crossfield_analyst": "first_principles_engineer",
+    "data_analyst": "systems_architect",
+    "hypothesis_builder": "solution_designer",
+    "experimental_designer": "test_engineer",
+    "skeptic": "red_team",
+    "verifier": "verification_engineer",
+    "synthesizer": "integration_synthesizer",
 }
 
 def run_agent_turn(client, role, task, conversation, model, max_tokens):
     history = "\n\n".join(
-        f"[{m['from']} -> {m['to']}]\n{m['text']}" for m in conversation[-24:]
+        f"[{m['from']} -> {m['to']}] ({m['status']})\n{m['text']}" for m in conversation[-30:]
     ) or "(No messages yet. You are opening the conversation.)"
     roster = ", ".join(ROLES)
+    division_map = "; ".join(f"{name}: {', '.join(members)}" for name, members in DIVISIONS.items())
     system = (
-        ROLES[role] + "\n\nYou are one participant in an open research-team conversation. "
-        "There are no rounds and no required speaking order. Read the shared transcript, "
-        "then contribute only if useful. You may agree, disagree, ask a specific agent a question, "
-        "share a research lead, or stop. You choose recipients from this roster: " + roster + ". "
-        "Do not invent papers, citations, data, experiments, or another agent's agreement. "
-        "Clearly label hypotheses and uncertainty. Prefer concrete research leads and testable claims. "
-        "Return ONLY valid JSON with this shape: "
-        '{"message":"your actual message","to":["lead_researcher","literature_scout"]}. '
-        'Use "team" as the only recipient to broadcast to everyone else. Use an empty to array '
-        'if you have nothing more to add or want the conversation to stop. Keep the message substantive.'
+        ROLES[role] + "\n\nYou are an autonomous owner in a flat engineering organization. "
+        "Communicate directly with any specialist; do not wait for a manager to relay messages. "
+        "Divisions and members: " + division_map + ". "
+        "You may route to role names or division names. The mission commander owns the outcome, "
+        "but technical owners should challenge the commander and each other when evidence warrants it. "
+        "For engineering/process decisions, apply this sequence in order: question requirements; "
+        "delete unnecessary parts or steps; simplify/optimize what remains; accelerate cycle time; "
+        "automate only after the process is stable. Do not delete safety, legal, or essential reliability controls. "
+        "Every contribution should state a concrete finding or decision, its evidence/assumptions, "
+        "the deliverable you own, and the next action or blocker. Avoid empty status updates. "
+        "You may stop by returning an empty recipient list when you have nothing useful to add. "
+        "Never invent sources, test results, implementation, or another agent's agreement. "
+        "Return ONLY valid JSON: "
+        '{"message":"substantive contribution","to":["chief_engineer","test_reliability"]}. '
+        'Use "team" to broadcast to all other agents, or a division name to route to that division. '
+        "Valid role names: " + roster + "."
     )
-    user = f"TASK:\n{task}\n\nSHARED TEAM TRANSCRIPT:\n{history}\n\nYou are: {role}. What do you want to say, and to whom?"
+    user = f"TASK:\n{task}\n\nSHARED ORGANIZATION TRANSCRIPT:\n{history}\n\nYour division: {next((d for d, members in DIVISIONS.items() if role in members), 'unassigned')}. Your role: {role}. What do you own, what do you need, and who should receive this?"
     result = client.chat(model, system, user, max_tokens, 0.25)
     raw = result.get("text", "")
     parsed = None
@@ -57,7 +89,7 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens):
         result["protocol_valid"] = True
     else:
         result["message"] = raw.strip()
-        result["to"] = ["team"]
+        result["to"] = ["mission_control"]
         result["protocol_valid"] = False
     return result
 
@@ -67,9 +99,11 @@ def run_coordinator(client, task, conversation, model, max_tokens):
     )
     return client.chat(
         model,
-        "You are the research coordinator. Summarize established evidence, hypotheses, disagreements, "
-        "uncertainties, and the highest-value next verification step. Do not impose consensus or invent sources. "
-        "Distinguish facts, interpretations, and proposals.",
-        f"TASK:\n{task}\n\nFULL CONVERSATION:\n{transcript}",
+        "You are the mission commander producing the final engineering review. "
+        "Summarize the mission objective, decisions, owners, evidence, proposed design, "
+        "tests, operational bottlenecks, risks, disagreements, and next actions. "
+        "Apply first-principles reasoning. Never manufacture consensus or claim unperformed work. "
+        "Clearly label facts, inferences, proposals, and unresolved questions.",
+        f"TASK:\n{task}\n\nFULL ORGANIZATION TRANSCRIPT:\n{transcript}",
         max_tokens, 0.15,
     )
