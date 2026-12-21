@@ -44,6 +44,20 @@ The team is not a stack of generic "researcher" agents. Each role owns a specifi
 
 This is not a mandatory fixed-round sequence. Agents share a transcript, choose recipients, can re-enter the discussion when routed a message, and can stop when they have nothing useful to add.
 
+### Bounded autonomous mission backlog
+
+Agents can now propose concrete work packages while they reason together. Each package must have:
+- One exact specialist owner.
+- A concise title and bounded description.
+- A testable acceptance criterion.
+- A priority (high, normal, or low).
+
+The engine validates owners, rejects malformed or duplicate tasks, limits each agent to two proposals per contribution, and caps the mission backlog at 30 items. Assigned specialists receive their work packages as context. The full task board appears in the final report and GitHub issue reply, including which contribution addressed each package.
+
+A received contribution is **not proof of completion**. Work packages are marked as needing verification; the team must not describe proposed code, research or tests as executed. The call budget remains a hard ceiling, including the final synthesis.
+
+This is mission-scoped autonomy, not a permanently running agent service. A new mission starts when you trigger it with `@arena` or run the workflow manually. GitHub Actions does not keep a worker alive between missions.
+
 ### The five-step engineering discipline
 
 The team is prompted to apply these steps in order when changing a design or process:
