@@ -70,3 +70,32 @@ def audit_citation_evidence(report):
         "invalid_excerpts": invalid,
         "evidence_registry": checked,
     }
+
+
+def append_verbatim_source_excerpts(final_text, papers, max_refs=8):
+    """Attach exact retrieved passages for cited refs; never invent text.
+
+    Provenance display only: a verbatim match does not establish entailment.
+    """
+    text = str(final_text or "")
+    cited = list(dict.fromkeys(_CITATION.findall(text)))[:max_refs]
+    sources = {f"R{i}": paper for i, paper in enumerate(papers or [], 1)}
+    additions = []
+    for ref in cited:
+        paper = sources.get(ref)
+        if not paper:
+            continue
+        source_text = str(paper.get("full_text") or paper.get("abstract") or "")
+        sentences = re.split(r"(?<=[.!?])\s+", source_text.strip())
+        selected = ""
+        for sentence in sentences:
+            words = re.findall(r"\b[\w'-]+\b", sentence)
+            if 8 <= len(words) <= 120:
+                selected = sentence.strip()
+                break
+        if selected and _normalize(selected) in _normalize(source_text):
+            level = "open_access_full_text" if paper.get("full_text") else "abstract_only"
+            additions.append(
+                f'\n\nEvidence [{ref}]: "{selected}" (verbatim {level} excerpt; not a semantic entailment verdict)'
+            )
+    return text + "".join(additions) if additions else text

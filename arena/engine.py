@@ -8,7 +8,8 @@ from datetime import datetime, timezone
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
 from .research import (search_papers, fetch_open_access_full_text, expand_openalex_citation_graph, search_transfer_prior_art, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, deduplicate_papers)
 from .internet import execute_tool_call, TOOL_CATALOG
-from .evaluation import evaluate_report
+from .evaluation import evaluate_report, enforce_evidence_first_summary
+from .evidence import append_verbatim_source_excerpts
 
 
 ACTIVE_ROLES = tuple(role for role in ROLES if role != "integration_synthesizer")
@@ -416,8 +417,16 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             "model": result.get("model", models.get(role, model)),
             "worked_task_ids": [item["id"] for item in owned],
             "requested_tools": [str(x.get("name", "unknown")) for x in tool_requests if isinstance(x, dict)],
+            "rejected_tool_calls": int(result.get("tool_call_rejections", 0) or 0),
             "quality_flags": result.get("quality_flags", []),
+            "validation_errors": result.get("contract_errors", []),
         })
+
+        # One bounded, separately budget-counted retry for malformed structured output.
+        if status == "error" and result.get("protocol_valid") is False and turns_by_agent[role] < 2 and role not in queued:
+            pending.append((role, task_id))
+            queued.add(role)
+            followup_roles.add(role)
 
         # Stream each real agent contribution to the runner's stdout. The Telegram
         # workflow forwards these events to the originating mission topic.
@@ -430,6 +439,21 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             "to": recipients,
         }, ensure_ascii=False), flush=True)
 
+        rejected_tool_calls = int(result.get("tool_call_rejections", 0) or 0) if status == "ok" else 0
+        if rejected_tool_calls:
+            dispatch_error = {
+                "error": "Tool request rejected before execution: provide a registered tool name from the advertised catalog and an object-valued arguments field. No internet call was consumed.",
+                "rejected_requests": rejected_tool_calls,
+                "available_tools": list(TOOL_CATALOG),
+            }
+            report["conversation"].append({
+                "sequence": len(report["conversation"]) + 1,
+                "from": "internet_tool:dispatch",
+                "to": [role],
+                "status": "tool_result",
+                "text": json.dumps(dispatch_error, ensure_ascii=False)[:4000],
+                "protocol_valid": True,
+            })
         for requested in tool_requests:
             if report["internet_tools"]["calls_used"] >= report["internet_tools"]["max_calls"]:
                 tool_name = str(requested.get("name", "unknown")) if isinstance(requested, dict) else "invalid"
@@ -452,7 +476,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
                 "protocol_valid": True,
             })
 
-        if tool_requests and role not in queued and turns_by_agent[role] < 2:
+        if (tool_requests or rejected_tool_calls) and role not in queued and turns_by_agent[role] < 2:
             pending.append((role, task_id))
             queued.add(role)
             followup_roles.add(role)
@@ -549,7 +573,10 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
                     "synthesis_mode": "evidence_preserving_fallback",
                     "synthesis_warning": str(first_error)[:500],
                 }
+    if isinstance(final, dict) and final.get("status") == "ok":
+        final["text"] = append_verbatim_source_excerpts(final.get("text", ""), report["research"].get("papers", []))
     report["final_summary"] = final
+    enforce_evidence_first_summary(report)
     report["inference_metrics"] = inference_metrics
     # Populate authoritative call counters before quality diagnostics consume them.
     report["calls_attempted"] = inference_metrics["requests_attempted"]
