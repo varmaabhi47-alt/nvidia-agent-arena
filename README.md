@@ -67,10 +67,11 @@ Each mission now makes bounded, public, no-key searches against **arXiv** and **
 Agents can request tools during a mission; the engine executes the request, returns the result to the requesting agent, and lets it continue reasoning. Available read-only tools:
 
 - **General web:** DuckDuckGo HTML search and bounded public HTTPS page extraction.
-- **Scientific literature:** arXiv and OpenAlex (automatic mission seed search), plus Crossref and Europe PMC (agent-requested).
+- **Scientific literature:** arXiv and OpenAlex (automatic mission seed search), plus Semantic Scholar, Crossref, and Europe PMC (agent-requested).
 - **Open knowledge:** Wikipedia article search.
 - **Open-source engineering:** GitHub repository search and authenticated GitHub code search when the workflow token permits it.
-- **AI assets and data:** Hugging Face public model and dataset search.
+- **AI assets and data:** Hugging Face public model and dataset search; Zenodo research datasets/software/records.
+- **Engineering troubleshooting:** Stack Overflow question search.
 
 Every mission has a maximum of 12 agent-requested internet tool calls; each agent can request up to two per contribution. Each fetched page is capped at 1 MB and extracted text is capped before it enters the model context. Tool calls are read-only. Results are untrusted source material and must be checked against primary sources. Public services can rate-limit or change their APIs. GitHub code search may be unavailable if token permissions or GitHub's search API policy prevent it.
 
