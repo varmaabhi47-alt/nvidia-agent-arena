@@ -3,7 +3,7 @@ import os
 import tempfile
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_json_object
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution
-from .research import (format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
+from .research import (canonical_paper_key, deduplicate_papers, format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
 from .evidence import audit_citation_evidence
 from .evaluation import audit_metric_claims, audit_transfer_assessments, audit_synthesis_claims, evaluate_report
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
@@ -208,6 +208,22 @@ def test_engine_inference_telemetry():
     assert max(transport.requested_token_caps) <= 700
     assert transport.requested_token_caps[-1] == 700
     assert report["call_accounting"]["matches"]
+
+
+def test_cross_source_paper_identity_deduplication():
+    records = [
+        {"source": "OpenAlex", "title": "A Neural Method!", "doi": "https://doi.org/10.1234/Example", "abstract": "Short."},
+        {"source": "arXiv", "title": "A Neural Method", "doi": "10.1234/example", "url": "https://arxiv.org/abs/2401.00001v2", "abstract": "A longer abstract."},
+        {"source": "arXiv", "title": "Another paper", "url": "https://arxiv.org/abs/2401.00001v1"},
+        {"source": "OpenAlex", "title": "Title fallback: punctuation."},
+        {"source": "arXiv", "title": "TITLE fallback punctuation"},
+    ]
+    unique = deduplicate_papers(records)
+    assert len(unique) == 3
+    doi_record = next(item for item in unique if item.get("doi"))
+    assert doi_record["sources"] == ["OpenAlex", "arXiv"]
+    assert doi_record["abstract"] == "A longer abstract."
+    assert canonical_paper_key({"url": "https://arxiv.org/abs/2401.00001v9"}) == "arxiv:2401.00001"
 
 
 def test_arxiv_search_relaxes_once_when_strict_query_is_empty():
