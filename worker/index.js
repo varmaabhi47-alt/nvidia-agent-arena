@@ -147,6 +147,10 @@ async function telegramWebhook(request, env) {
     } catch {}
     return json({ ok: true });
   }
+  if (text.length > 5000) {
+    try { await telegramSend(env, message.chat.id, "Please keep each mission under 5,000 characters."); } catch {}
+    return json({ ok: true });
+  }
   if (!isResearchMission(text)) {
     try {
       await telegramFastReply(env, message.chat.id, text);
@@ -154,10 +158,6 @@ async function telegramWebhook(request, env) {
       try { await telegramSend(env, message.chat.id, "Fast chat failed unexpectedly. Please retry, or prefix a substantial task with @team to launch the research mission."); } catch {}
     }
     return json({ ok: true, mode: "fast_chat" });
-  }
-  if (text.length > 5000) {
-    try { await telegramSend(env, message.chat.id, "Please keep each mission under 5,000 characters."); } catch {}
-    return json({ ok: true });
   }
   if (!env.DB) return json({ error: "Cloudflare D1 binding DB is missing." }, 503);
   const now = Date.now();
