@@ -35,7 +35,7 @@ def evaluate_report(report):
     ]
     completed_without_verification = [
         item.get("id", "unknown") for item in tasks
-        if item.get("status") in {"completed", "done", "verified"}
+        if item.get("status") in {"completed", "done"}
         and item.get("verification_required", True)
     ]
 
