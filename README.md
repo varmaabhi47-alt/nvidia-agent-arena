@@ -72,6 +72,15 @@ Every completed mission now receives deterministic process diagnostics in its JS
 
 These are trace-integrity and process checks—not a semantic accuracy score and not proof that an agent's claims are true. They use no extra NVIDIA calls, paid APIs, or external evaluation service. The next step is a curated set of human-reviewed missions to benchmark actual answer quality before adopting a larger evaluation framework.
 
+### Evidence grounding, compact context and inference telemetry
+
+- Every paper-based factual claim must carry an exact excerpt from the corresponding retrieved abstract. The deterministic audit verifies the excerpt is present verbatim; it does not prove semantic entailment or full-text correctness.
+- Synthesis diagnostics flag unsupported author/year references, live-search claims without recorded tool calls, unqualified numeric performance claims, and suspicious sigma/p-value threshold pairings. These are deterministic heuristics, not a complete fact checker.
+- Generic missions without domain-specific terms skip broad paper retrieval to reduce irrelevant results. For model context, the engine ranks abstracts/passages and sends a bounded subset; the full retrieved corpus remains in the JSON report.
+- Specialist prompts constrain response length, task proposals, tool requests and transfer assessments to reduce truncated JSON and repeated context.
+- Each inference is recorded with agent name, latency, prompt/completion tokens, retry count and failure status. The report also records aggregate totals and execution mode. The current engine remains sequential; parallel execution is not enabled.
+- PydanticAI v2 is available as an optional NVIDIA-compatible transport. The manual GitHub Actions workflow defaults to `pydantic_ai`; select `openai` to compare the original SDK. Both use the same mission call budget and no-retry policy.
+
 ### The five-step engineering discipline
 
 The team is prompted to apply these steps in order when changing a design or process:
