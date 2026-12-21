@@ -45,6 +45,7 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -r requirements.txt
       - run: python -m arena.cli selftest
+      - run: python -m arena.quality_benchmark
       - run: node --check worker/index.js
       - run: node --check worker/agent-mesh.js
       - name: Validate D1 agent mesh migration SQL
@@ -54,6 +55,11 @@ jobs:
           db = sqlite3.connect(":memory:")
           db.executescript(open("worker/agent-comms-schema.sql", encoding="utf-8").read())
           db.executescript(open("worker/agent-event-idempotency.sql", encoding="utf-8").read())
+          db.executescript(open("worker/agent-observability.sql", encoding="utf-8").read())
+          db.execute("INSERT INTO agent_runtime_metrics(agent_id,events_total,errors_total,latency_ms_total,last_model,last_event_at) VALUES(?,?,?,?,?,?)", ("red_team", 1, 1, 250, "mock-model", 100))
+          assert db.execute("SELECT errors_total FROM agent_runtime_metrics WHERE agent_id='red_team'").fetchone()[0] == 1
+          db.execute("INSERT INTO telegram_delivery_attempts(attempt_id,job_id,channel,attempt_number,outcome,error,latency_ms,created_at) VALUES(?,?,?,?,?,?,?,?)", ("a1", "job", "final", 1, "failed", "timeout", 100, 100))
+          assert db.execute("SELECT COUNT(*) FROM telegram_delivery_attempts WHERE job_id='job'").fetchone()[0] == 1
           db.execute(
               "INSERT INTO agent_messages(message_id,job_id,event_id,from_agent,message_type,content,created_at) VALUES(?,?,?,?,?,?,?)",
               ("m1", "job", "job:1", "mission_commander", "agent_contribution", "test", 1),
