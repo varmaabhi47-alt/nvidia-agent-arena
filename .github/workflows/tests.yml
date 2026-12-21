@@ -48,7 +48,13 @@ jobs:
       - run: node --check worker/index.js
       - run: node --check worker/agent-mesh.js
       - name: Validate D1 agent mesh migration SQL
-        run: python -c "import sqlite3; db=sqlite3.connect(':memory:'); db.executescript(open('worker/agent-comms-schema.sql', encoding='utf-8').read()); print('agent mesh schema SQL: OK')"
+        run: |
+          python - <<'PY'
+          import sqlite3
+          db = sqlite3.connect(":memory:")
+          db.executescript(open("worker/agent-comms-schema.sql", encoding="utf-8").read())
+          print("agent mesh schema SQL: OK")
+          PY
 
   live-arena:
     if: github.event_name == 'workflow_dispatch'
