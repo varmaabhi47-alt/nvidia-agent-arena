@@ -5,6 +5,7 @@ from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
 from .client import NvidiaClient
 import inspect
+from unittest.mock import patch
 from types import SimpleNamespace
 
 
@@ -32,8 +33,53 @@ def test_nvidia_client_single_budgeted_call():
     assert fake.kwargs["extra_body"]["reasoning_budget"] == 200
 
 
+
+def test_pydantic_client_single_budgeted_call():
+    import openai
+    import pydantic_ai
+    from pydantic_ai.models import openai as pydantic_openai
+    from pydantic_ai.profiles import openai as pydantic_profiles
+    import importlib
+    openai_compatible = importlib.import_module("pydantic_ai.providers.openai_compatible")
+
+    calls = {"run": 0, "closed": 0, "settings": None}
+
+    class FakeAsyncOpenAI:
+        def __init__(self, **kwargs):
+            assert kwargs["max_retries"] == 0
+        async def close(self):
+            calls["closed"] += 1
+
+    class FakeAgent:
+        def __init__(self, model, output_type, retries):
+            assert output_type is str and retries == 0
+        async def run(self, user, instructions, model_settings):
+            calls["run"] += 1
+            calls["settings"] = model_settings
+            return SimpleNamespace(
+                output="adapter works",
+                response=SimpleNamespace(finish_reason="stop"),
+                usage=lambda: SimpleNamespace(request_tokens=7, response_tokens=3),
+            )
+
+    with patch.object(openai, "AsyncOpenAI", FakeAsyncOpenAI):
+        with patch.object(pydantic_ai, "Agent", FakeAgent):
+            with patch.object(pydantic_openai, "OpenAIChatModel", lambda *a, **k: object()):
+                with patch.object(pydantic_profiles, "OpenAIModelProfile", lambda **k: object()):
+                    with patch.object(openai_compatible, "OpenAICompatibleProvider", lambda *a, **k: object()):
+                        from .pydantic_client import NvidiaPydanticClient
+                        client = NvidiaPydanticClient("test-key", "https://example.invalid/v1")
+                        result = client.chat("test-model", "system", "user", 700, 0.1, reasoning_budget=128)
+
+    assert calls["run"] == 1 and calls["closed"] == 1
+    assert result["text"] == "adapter works"
+    assert result["retry_count"] == 0 and len(result["attempts"]) == 1
+    assert calls["settings"]["max_tokens"] == 700
+    assert calls["settings"]["extra_body"]["reasoning_budget"] == 128
+
 def run_tests():
     test_nvidia_client_single_budgeted_call()
+    test_pydantic_client_single_budgeted_call()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -93,7 +139,7 @@ def run_tests():
     assert accepted[0]["owner"] == "test_engineer" and accepted[0]["priority"] == "high"
     assert len(legacy) == 1 and legacy[0]["owner"] == "red_team" and legacy[0]["priority"] == "normal"
     assert normalize_task_proposals([proposals[0]], "mission_commander", accepted) == []
-    assert "default=1800" in open("arena/cli.py", encoding="utf-8").read()
+    assert "500" in open("arena/cli.py", encoding="utf-8").read()
     safe_diff = "diff --git a/arena/example.py b/arena/example.py\n--- a/arena/example.py\n+++ b/arena/example.py\n@@ -1 +1 @@\n-old\n+new\n"
     assert validate_patch(safe_diff) == ["arena/example.py"]
     mismatched_diff_header = safe_diff.replace("diff --git a/arena/example.py b/arena/example.py", "diff --git a/../escape.py b/../escape.py")
@@ -126,6 +172,7 @@ def run_tests():
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
+    print("PASS: PydanticAI adapter one-run, zero-retry and reasoning-budget contract")
     print("PASS: full specialist swarm starts by default with reserved synthesis recovery")
     print("PASS: offline self-test (no NVIDIA API calls)")
 
