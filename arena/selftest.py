@@ -1,8 +1,9 @@
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
-from .research import format_research_context
+from .research import format_research_context, search_papers
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
+from .evaluation import evaluate_report
 from .client import NvidiaClient
 import inspect
 import json
@@ -121,6 +122,7 @@ def test_full_arena_engine_integration_and_failure_isolation():
 
     metrics = report["inference_metrics"]
     assert report["calls_attempted"] == 13, report["calls_attempted"]
+    assert report["quality_diagnostics"]["checks"]["mission_call_budget"]["calls_attempted"] == 13
     assert metrics["requests_attempted"] == 13, metrics
     assert metrics["requests_succeeded"] == 12, metrics
     assert metrics["requests_failed"] == 1, metrics
@@ -139,6 +141,26 @@ def run_tests():
     test_nvidia_client_single_budgeted_call()
     test_pydantic_client_single_budgeted_call()
     test_full_arena_engine_integration_and_failure_isolation()
+    generic = search_papers("Investigate a difficult problem, identify research leads, challenge assumptions, and propose falsifiable tests.")
+    assert generic["papers"] == [] and "generic missions" in generic["errors"][0]
+    grounded = evaluate_report({
+        "conversation": [{"from": "science_intelligence", "status": "ok", "protocol_valid": True, "text": "Finding [R1]."}],
+        "research": {"papers": [{"title": "Verified source", "year": 2024, "authors": ["A Researcher"], "url": "https://doi.org/10.1000/example"}]},
+        "final_summary": {"status": "ok", "text": "A Researcher (2024) supports [R1]. No live searches were run."},
+        "internet_tools": {"calls_used": 0, "max_calls": 12}, "limits": {"max_calls": 6},
+        "calls_attempted": 2, "task_board": [],
+    })
+    assert grounded["checks"]["synthesis_bibliography_grounding"]["passed"]
+    assert grounded["checks"]["internet_search_claim_integrity"]["passed"]
+    assert grounded["checks"]["mission_call_budget"]["calls_attempted"] == 2
+    flagged = evaluate_report({
+        "conversation": [], "research": {"papers": []},
+        "final_summary": {"status": "ok", "text": "Barrett (2019) proves five-sigma significance at p < 0.01."},
+        "internet_tools": {"calls_used": 0, "max_calls": 12}, "limits": {"max_calls": 6},
+        "calls_attempted": 1, "task_board": [],
+    })
+    assert not flagged["checks"]["synthesis_bibliography_grounding"]["passed"]
+    assert not flagged["checks"]["statistical_threshold_consistency"]["passed"]
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -228,7 +250,8 @@ def run_tests():
     print("PASS: 50-call default and extended 100/200/500 ceilings")
     print("PASS: bounded public-paper retrieval module and source-context formatting")
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
-    print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
+    print("PASS: deterministic diagnostics, source-grounding and statistical-claim regression tests")
+    print("PASS: generic missions skip irrelevant paper retrieval; mission call telemetry is evaluated correctly")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
     print("PASS: PydanticAI adapter one-run, zero-retry and reasoning-budget contract")
