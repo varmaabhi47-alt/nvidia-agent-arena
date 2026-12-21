@@ -1,6 +1,7 @@
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients
 from .research import format_research_context
+from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 import inspect
 
 
@@ -24,6 +25,17 @@ def run_tests():
     assert "research_context" in inspect.signature(run_agent_turn).parameters
     assert "arXiv" in format_research_context({"papers":[{"title":"Example","source":"arXiv","url":"https://arxiv.org/abs/1234"}]})
     assert "OpenAlex" in open("arena/research.py", encoding="utf-8").read()
+    assert {"web_search", "fetch_url", "search_crossref", "search_europe_pmc", "search_github_repositories", "search_github_code", "search_huggingface_models", "search_huggingface_datasets", "search_wikipedia"} <= set(TOOL_CATALOG)
+    try:
+        _validate_public_https("http://127.0.0.1/")
+        raise AssertionError("HTTP and loopback URLs must be blocked")
+    except ValueError:
+        pass
+    try:
+        execute_tool_call({"name": "delete_github_repo", "arguments": {}})
+        raise AssertionError("Unknown tools must be blocked")
+    except ValueError:
+        pass
     assert resolve_initial_agents("@science_intelligence find relevant work") == ["science_intelligence"]
     assert resolve_initial_agents("LATEST USER MESSAGE: @red_team challenge this") == ["red_team"]
     assert resolve_initial_agents("@engineering build the smallest system") == DIVISIONS["engineering"]
@@ -56,7 +68,7 @@ def run_tests():
     print("PASS: assigned work packages are passed to specialist agents")
     print("PASS: no mandatory rounds or per-agent turn quota")
     print("PASS: 50-call default and extended 100/200/500 ceilings")
-    print("PASS: bounded public-paper retrieval module and source-context formatting")
+    print("PASS: bounded public-paper retrieval module and source-context formatting")\n    print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: offline self-test (no NVIDIA API calls)")
 
 
