@@ -1,13 +1,14 @@
 import json
 import os
 import tempfile
-from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_json_object
+from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_json_object, normalize_tool_request
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution
 from .research import (canonical_paper_key, deduplicate_papers, format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
-from .evidence import audit_citation_evidence
-from .research import fetch_open_access_full_text, expand_openalex_citation_graph
+from .evidence import audit_citation_evidence, append_verbatim_source_excerpts, build_shared_evidence_context
+from .contracts import validate_agent_message
+from .research import fetch_open_access_full_text, expand_openalex_citation_graph, normalize_open_access_url
 from .evaluation import audit_metric_claims, audit_transfer_assessments, audit_synthesis_claims, evaluate_report
-from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
+from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https, _normalize_search_query, _normalize_public_url
 from .sandbox import validate_patch
 from .client import NvidiaClient
 import inspect
@@ -122,12 +123,15 @@ def test_full_text_evidence_audit_and_oa_pdf_fetch():
         headers = {"Content-Type": "application/pdf"}
         def __enter__(self): return self
         def __exit__(self, *args): return False
+        def geturl(self): return "https://repository.example/open-paper.pdf"
         def read(self, limit): return b"%PDF-1.4 test"
-    with patch.object(research.urllib.request, "urlopen", return_value=FakeResponse()):
+    from . import internet
+    with patch.object(internet._OPENER, "open", return_value=FakeResponse()):
         with patch.object(research, "PdfReader", FakeReader):
-            fetched = fetch_open_access_full_text([{
-                "reference": "R1", "open_access_pdf_url": "https://repository.example/open-paper.pdf"
-            }])
+            with patch("arena.internet._validate_public_https", return_value=None):
+                fetched = fetch_open_access_full_text([{
+                    "reference": "R1", "open_access_pdf_url": "https://repository.example/open-paper.pdf"
+                }])
     assert fetched[0]["status"] == "fetched"
     report = {
         "research": {"papers": [{"abstract": "Short abstract.", "full_text": fetched[0]["text"]}]},
@@ -222,6 +226,17 @@ def test_json_extractor_handles_braces_inside_strings():
     assert _extract_json_object('{"message":"truncated"') is None
     assert _extract_json_object('{"message":"valid"} extra commentary') is None
     assert _extract_json_object('prefix {"message":"valid"} suffix') is None
+
+
+def test_tool_call_shape_normalization():
+    assert normalize_tool_request({"name": "web_search", "arguments": {"query": "test query"}}) == {
+        "name": "web_search", "arguments": {"query": "test query"}}
+    assert normalize_tool_request({"tool": "web_search", "input": {"query": "test query"}}) == {
+        "name": "web_search", "arguments": {"query": "test query"}}
+    assert normalize_tool_request({"function": {"name": "web_search", "arguments": json.dumps({"query": "test query"})}}) == {
+        "name": "web_search", "arguments": {"query": "test query"}}
+    assert normalize_tool_request({"name": "", "arguments": {}}) is None
+    assert normalize_tool_request({"name": "delete_repo", "arguments": {}}) is None
 
 
 def test_agent_protocol_rejects_truncated_json():
@@ -441,6 +456,11 @@ def test_mechanism_transfer_assessment_gate():
         "gap_id": "G1", "method_reference": "R2",
         "mechanism": "Sensor fusion weights independent noisy measurements to reduce variance.",
         "assumptions": ["Errors are not perfectly correlated."],
+        "variables": ["x_i: sensor measurement", "sigma: measurement noise scale"],
+        "governing_equations": ["Var(mean(x_i)) = sigma^2/n"],
+        "derivation_steps": ["Assume independent measurements with equal finite variance.", "Variance of the sample mean is sigma^2/n."],
+        "dimensional_consistency": "Both sides have squared units of the measured quantity.",
+        "boundary_conditions": ["Independent errors", "Equal finite variance"],
         "target_domain_constraints": ["Clinical measurements have different noise distributions."],
         "predicted_effect": "Lower variance in the target estimate.",
         "falsification_test": "Compare fused and baseline estimates on a held-out cohort.",
@@ -460,13 +480,34 @@ def test_mechanism_transfer_assessment_gate():
     assert not audit["passed"] and "evidence_refs_must_include_source_and_method" in audit["missing_or_incomplete"][0]["missing_fields"]
 
 
+def test_quality_gate_requires_final_source_evidence():
+    report = {
+        "research": {"papers": [{"abstract": "A sufficiently long source-backed abstract passage is available for evidence."}],
+                     "cross_field_candidates": []},
+        "conversation": [{"from": "science_intelligence", "status": "ok", "protocol_valid": True, "text": "Initial finding."}],
+        "coordination": {"directly_addressed": ["science_intelligence"]},
+        "final_summary": {"status": "ok", "text": "The paper establishes a result [R1]."},
+        "internet_tools": {"calls_used": 0, "max_calls": 12},
+        "limits": {"max_calls": 12},
+        "calls_attempted": 1,
+        "inference_metrics": {"requests_attempted": 1},
+    }
+    diagnostics = evaluate_report(report)
+    assert "citation_excerpt_verification" in diagnostics["failed_checks"]
+    report["final_summary"]["text"] = 'Evidence [R1]: "A sufficiently long source-backed abstract passage is available for evidence."'
+    diagnostics = evaluate_report(report)
+    assert "citation_excerpt_verification" not in diagnostics["failed_checks"]
+
+
 def test_quality_benchmark_fixture():
     with open("eval/quality_benchmark.jsonl", encoding="utf-8") as handle:
         cases = [json.loads(line) for line in handle if line.strip()]
     ids = {case["id"] for case in cases}
-    assert len(cases) == 6
+    assert len(cases) == 8
     assert {"participation_all_success", "participation_one_failed", "metric_target",
-            "metric_achieved_unverified", "metric_estimate", "metric_no_number"} == ids
+            "metric_achieved_unverified", "metric_estimate", "metric_no_number",
+            "regression_pydantic_missing_derivation_and_refs",
+            "regression_fulltext_url_and_evidence_distribution"} == ids
 
 
 def test_ranked_abstract_passage_retrieval():
@@ -484,6 +525,106 @@ def test_ranked_abstract_passage_retrieval():
     assert "Retrieved abstract passages" in context and "[R1-P1]" in context
 
 
+
+def test_strict_agent_contract_and_transfer_batch():
+    valid = {
+        "message": "Assess the transfer mechanism.",
+        "to": [],
+        "tool_calls": [],
+        "tasks": [],
+        "code_patch": "",
+        "transfer_assessments": [{
+            "gap_id": "G1", "method_reference": "R2",
+            "mechanism": "Independent sensor observations reduce estimator variance.",
+            "assumptions": ["Measurement errors are not perfectly correlated."],
+            "variables": ["x_i: sensor measurement", "sigma: measurement noise scale"],
+            "governing_equations": ["Var(mean(x_i)) = sigma^2/n"],
+            "derivation_steps": ["Assume independent measurements with equal finite variance.", "Variance of the sample mean is sigma^2/n."],
+            "dimensional_consistency": "Both sides have squared units of the measured quantity.",
+            "boundary_conditions": ["Independent errors", "Equal finite variance"],
+            "target_domain_constraints": ["Clinical measurements have distinct noise profiles."],
+            "predicted_effect": "Lower variance than the single-sensor baseline.",
+            "falsification_test": "Compare fused and baseline estimates on a held-out cohort.",
+            "failure_criteria": "No improvement over the preregistered baseline.",
+            "prior_art_status": "No lexical match in retrieved corpus; not exhaustive.",
+            "evidence_refs": ["R1", "R2"], "confidence": "low"
+        }]
+    }
+    normalized, errors = validate_agent_message(valid)
+    assert errors is None and len(normalized["transfer_assessments"]) == 1
+    invalid = dict(valid)
+    invalid["transfer_assessments"] = [dict(valid["transfer_assessments"][0], evidence_refs=["R1"])]
+    normalized, errors = validate_agent_message(invalid)
+    assert normalized is None and errors and any("evidence_refs" in item["field"] for item in errors)
+    too_many = dict(valid, transfer_assessments=valid["transfer_assessments"] * 6)
+    normalized, errors = validate_agent_message(too_many)
+    assert normalized is None and errors
+
+
+def test_final_summary_gets_only_verbatim_source_excerpt():
+    papers = [{"abstract": "A sufficiently detailed abstract sentence describes the exact experimental setup and reports the observed outcome under controlled conditions."}]
+    text = append_verbatim_source_excerpts("Claim [R1].", papers)
+    assert 'Evidence [R1]: "A sufficiently detailed abstract sentence' in text
+    report = {
+        "research": {"papers": papers},
+        "conversation": [],
+        "final_summary": {"status": "ok", "text": text}
+    }
+    audit = audit_citation_evidence(report)
+    assert audit["passed"] and audit["valid_excerpts"] == 1
+    assert "semantic entailment verdict" in text
+
+
+
+
+def test_bounded_same_agent_contract_repair():
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None):
+            self.calls.append({"system": system, "user": user})
+            if len(self.calls) == 1:
+                return {"text": "not valid json", "prompt_tokens": 10, "completion_tokens": 5, "latency_seconds": 0.1}
+            payload = {
+                "message": "Recovered a valid specialist contribution with bounded repair.",
+                "to": [], "tool_calls": [], "tasks": [], "code_patch": "", "transfer_assessments": []
+            }
+            return {"text": json.dumps(payload), "prompt_tokens": 20, "completion_tokens": 8, "latency_seconds": 0.2}
+    client = FakeClient()
+    result = run_agent_turn(
+        client, "science_intelligence", "Find source-backed methods.", [],
+        "test-model", 900, research_context="Shared evidence context.",
+        max_repair_attempts=1,
+    )
+    assert len(client.calls) == 2
+    assert "VALIDATION ERRORS" in client.calls[1]["user"] or "ACTUAL PYDANTIC VALIDATION ERRORS" in client.calls[1]["user"]
+    assert result["protocol_valid"] is True and result["repair_succeeded"] is True
+    assert result["transport_attempts"] == 2 and result["retry_count"] == 1
+    assert result["prompt_tokens"] == 30 and result["completion_tokens"] == 13
+
+
+def test_shared_evidence_registry_and_url_query_recovery():
+    papers = [{
+        "reference": "R1", "title": "Public paper",
+        "abstract": "A verified abstract sentence contains enough words to qualify as an exact source excerpt for all agents."
+    }]
+    context, registry = build_shared_evidence_context(papers)
+    assert len(registry) == 1 and registry[0]["reference"] == "R1"
+    assert registry[0]["evidence_level"] == "abstract_only"
+    assert "R1" in context and registry[0]["excerpt"] in context
+    assert _normalize_search_query({"query": "Search: robust transfer mechanism"}) == "robust transfer mechanism"
+    assert _normalize_public_url("http://arxiv.org/abs/2401.12345#page=2") == "https://arxiv.org/abs/2401.12345"
+    assert normalize_open_access_url("http://arxiv.org/abs/2401.12345") == "https://arxiv.org/abs/2401.12345"
+    assert normalize_open_access_url("http://127.0.0.1/private.pdf") == ""
+
+
+def test_failed_specialist_recovery_is_targeted_and_budgeted():
+    source = open("arena/engine.py", encoding="utf-8").read()
+    assert 'if status == "error" and result.get("protocol_valid") is False' in source
+    assert 'pending.append((role, task_id))' in source
+    assert 'max_repair_attempts=min(1, max(0, (max_calls - 2) - calls_used - 1))' in source
+    assert '"transport_attempts": attempts' in source
+
 def run_tests():
     test_cross_source_paper_identity_deduplication()
     test_arxiv_search_relaxes_once_when_strict_query_is_empty()
@@ -494,14 +635,21 @@ def run_tests():
     test_multisource_and_citation_expansion()
     test_json_extractor_handles_braces_inside_strings()
     test_agent_protocol_rejects_truncated_json()
+    test_tool_call_shape_normalization()
     test_engine_inference_telemetry()
     test_ranked_abstract_passage_retrieval()
     test_report_quality_gates()
     test_quality_benchmark_fixture()
+    test_quality_gate_requires_final_source_evidence()
     test_gap_driven_research_planning()
     test_cross_field_transfer_triage()
     test_transfer_prior_art_screen()
     test_mechanism_transfer_assessment_gate()
+    test_strict_agent_contract_and_transfer_batch()
+    test_final_summary_gets_only_verbatim_source_excerpt()
+    test_bounded_same_agent_contract_repair()
+    test_shared_evidence_registry_and_url_query_recovery()
+    test_failed_specialist_recovery_is_targeted_and_budgeted()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",

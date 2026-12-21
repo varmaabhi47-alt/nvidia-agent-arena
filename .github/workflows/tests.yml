@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, feature/evidence-grounding-gates]
   workflow_dispatch:
     inputs:
       task:
@@ -82,7 +82,7 @@ jobs:
 
   sandbox-verify:
     needs: live-arena
-    if: needs.live-arena.result == 'success'
+    if: always() && github.event_name == 'workflow_dispatch' && needs.live-arena.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

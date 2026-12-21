@@ -8,7 +8,8 @@ from datetime import datetime, timezone
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
 from .research import (search_papers, fetch_open_access_full_text, expand_openalex_citation_graph, search_transfer_prior_art, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, deduplicate_papers)
 from .internet import execute_tool_call, TOOL_CATALOG
-from .evaluation import evaluate_report
+from .evaluation import evaluate_report, enforce_evidence_first_summary
+from .evidence import append_verbatim_source_excerpts, build_shared_evidence_context
 
 
 ACTIVE_ROLES = tuple(role for role in ROLES if role != "integration_synthesizer")
@@ -261,9 +262,13 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
     retrieval_query = task + " " + " ".join(gap.get("statement", "") for gap in gaps)
     research_result["retrieved_passages"] = retrieve_abstract_passages(retrieval_query, merged_papers)
     research_context = (format_research_context(research_result) + "\n\n" + format_gap_research_context(gaps, gap_links) + "\n\n" + format_cross_field_context(cross_field_candidates) + "\n\n" + format_transfer_prior_art_context(prior_art_audit))
+    shared_evidence_context, shared_evidence_registry = build_shared_evidence_context(merged_papers, max_refs=12)
+    if shared_evidence_context:
+        research_context += "\n\n" + shared_evidence_context
     report = {
         "task": task,
         "research": research_result,
+        "shared_evidence_registry": shared_evidence_registry,
         "internet_tools": {"available": list(TOOL_CATALOG), "calls_used": 0, "max_calls": 12, "results": []},
         "started_at": datetime.now(timezone.utc).isoformat(),
         "models": models,
@@ -307,23 +312,25 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
 
     def record_inference(agent, result=None, error=None):
         nonlocal calls_used
-        # One mission call is counted for every transport request, including failures.
-        inference_metrics["requests_attempted"] += 1
-        calls_used += 1
-        entry = {"agent": agent}
+        # Count every actual transport request, including bounded schema-repair calls.
+        attempts = max(1, int((result or {}).get("transport_attempts", 1) or 1))
+        inference_metrics["requests_attempted"] += attempts
+        calls_used += attempts
+        entry = {"agent": agent, "transport_attempts": attempts}
         if error is not None:
-            inference_metrics["requests_failed"] += 1
+            inference_metrics["requests_failed"] += attempts
             entry["error"] = str(error)[:300]
         else:
-            inference_metrics["requests_succeeded"] += 1
+            inference_metrics["requests_succeeded"] += attempts
             for key in ("prompt_tokens", "completion_tokens"):
-                value = result.get(key)
+                value = (result or {}).get(key)
                 entry[key] = value
                 if isinstance(value, (int, float)):
                     inference_metrics[key] += int(value)
-            entry["latency_seconds"] = result.get("latency_seconds")
-            entry["retry_count"] = int(result.get("retry_count", 0) or 0)
-            inference_metrics["latency_seconds_total"] += float(result.get("latency_seconds") or 0)
+            entry["latency_seconds"] = (result or {}).get("latency_seconds")
+            entry["retry_count"] = int((result or {}).get("retry_count", 0) or 0)
+            entry["attempt_metrics"] = (result or {}).get("attempt_metrics", [])
+            inference_metrics["latency_seconds_total"] += float((result or {}).get("latency_seconds") or 0)
             inference_metrics["retry_count"] += entry["retry_count"]
         inference_metrics["total_tokens"] = inference_metrics["prompt_tokens"] + inference_metrics["completion_tokens"]
         inference_metrics["calls"].append(entry)
@@ -354,6 +361,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             result = run_agent_turn(
                 client, role, task, report["conversation"],
                 models.get(role, model), agent_output_tokens, owned_tasks=owned, research_context=research_context,
+                max_repair_attempts=min(1, max(0, (max_calls - 2) - calls_used - 1)),
             )
             status = "ok"
         except Exception as exc:
@@ -416,8 +424,16 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             "model": result.get("model", models.get(role, model)),
             "worked_task_ids": [item["id"] for item in owned],
             "requested_tools": [str(x.get("name", "unknown")) for x in tool_requests if isinstance(x, dict)],
+            "rejected_tool_calls": int(result.get("tool_call_rejections", 0) or 0),
             "quality_flags": result.get("quality_flags", []),
+            "validation_errors": result.get("contract_errors", []),
         })
+
+        # One bounded, separately budget-counted retry for malformed structured output.
+        if status == "error" and result.get("protocol_valid") is False and turns_by_agent[role] < 2 and role not in queued:
+            pending.append((role, task_id))
+            queued.add(role)
+            followup_roles.add(role)
 
         # Stream each real agent contribution to the runner's stdout. The Telegram
         # workflow forwards these events to the originating mission topic.
@@ -430,6 +446,21 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             "to": recipients,
         }, ensure_ascii=False), flush=True)
 
+        rejected_tool_calls = int(result.get("tool_call_rejections", 0) or 0) if status == "ok" else 0
+        if rejected_tool_calls:
+            dispatch_error = {
+                "error": "Tool request rejected before execution: provide a registered tool name from the advertised catalog and an object-valued arguments field. No internet call was consumed.",
+                "rejected_requests": rejected_tool_calls,
+                "available_tools": list(TOOL_CATALOG),
+            }
+            report["conversation"].append({
+                "sequence": len(report["conversation"]) + 1,
+                "from": "internet_tool:dispatch",
+                "to": [role],
+                "status": "tool_result",
+                "text": json.dumps(dispatch_error, ensure_ascii=False)[:4000],
+                "protocol_valid": True,
+            })
         for requested in tool_requests:
             if report["internet_tools"]["calls_used"] >= report["internet_tools"]["max_calls"]:
                 tool_name = str(requested.get("name", "unknown")) if isinstance(requested, dict) else "invalid"
@@ -452,7 +483,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
                 "protocol_valid": True,
             })
 
-        if tool_requests and role not in queued and turns_by_agent[role] < 2:
+        if (tool_requests or rejected_tool_calls) and role not in queued and turns_by_agent[role] < 2:
             pending.append((role, task_id))
             queued.add(role)
             followup_roles.add(role)
@@ -549,7 +580,10 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
                     "synthesis_mode": "evidence_preserving_fallback",
                     "synthesis_warning": str(first_error)[:500],
                 }
+    if isinstance(final, dict) and final.get("status") == "ok":
+        final["text"] = append_verbatim_source_excerpts(final.get("text", ""), report["research"].get("papers", []))
     report["final_summary"] = final
+    enforce_evidence_first_summary(report)
     report["inference_metrics"] = inference_metrics
     # Populate authoritative call counters before quality diagnostics consume them.
     report["calls_attempted"] = inference_metrics["requests_attempted"]
