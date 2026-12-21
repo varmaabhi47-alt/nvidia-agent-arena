@@ -281,7 +281,8 @@ def test_engine_inference_telemetry():
                  patch.object(engine, "search_gap_followups", return_value={"papers": [], "searches": [], "errors": []}), \
                  patch.object(engine, "discover_cross_field_candidates", return_value=[]), \
                  patch.object(engine, "audit_transfer_prior_art", return_value=[]), \
-                 patch.object(engine, "retrieve_abstract_passages", return_value=[]):
+                 patch.object(engine, "retrieve_abstract_passages", return_value=[]), \
+                 patch.object(engine, "execute_tool_call", return_value={"papers": [], "errors": ["offline fixture"]}):
                 transport = FakeTransport()
                 report = engine.execute(transport, "Run telemetry regression", models, max_calls=6, max_tokens=700)
     finally:
@@ -664,13 +665,21 @@ def run_tests():
     assert "question requirements" in open("arena/agents.py", encoding="utf-8").read()
     engine_source = open("arena/engine.py", encoding="utf-8").read()
     assert "task_board" in engine_source and "while pending" in engine_source
-    assert "max_calls - 2" in engine_source and "build_deterministic_synthesis" in engine_source
-    assert inspect.signature(execute).parameters["max_calls"].default == 12
+    assert "budget_plan" in engine_source and "build_deterministic_synthesis" in engine_source
+    assert "SYNTHESIS SECTION" in engine_source and "research_acquisition_gate" in engine_source
+    assert inspect.signature(execute).parameters["max_calls"].default == 16
     ordered = order_initial_agents("Investigate a scientific research question", list(ACTIVE_ROLES))
     assert "verification_engineer" in ordered[:10] and "red_team" in ordered[:10]
     duplicate = "The proposed mechanism requires independent measurements, calibration controls, preregistered criteria, and replication across separate test environments."
     assert _is_repetitive_contribution(duplicate, [{"from": "science_intelligence", "status": "ok", "text": duplicate}])
     assert not _is_repetitive_contribution("A distinct falsification experiment tests the competing causal mechanism using an independent baseline.", [])
+    from .engine import call_budget_plan
+    assert call_budget_plan(16) == {
+        "hard_limit": 16, "specialist_initial_slots": 10,
+        "specialist_recovery_reserve": 2, "synthesis_reserve": 4,
+        "synthesis_sections": 3,
+    }
+    assert call_budget_plan(20)["hard_limit"] == 20
     try:
         execute(None, "Reject an over-budget run", {}, max_calls=50, max_tokens=500)
         raise AssertionError("mission budgets above 16 must be rejected")
@@ -720,7 +729,7 @@ def run_tests():
     assert len(legacy) == 1 and legacy[0]["owner"] == "red_team" and legacy[0]["priority"] == "normal"
     assert normalize_task_proposals([proposals[0]], "mission_commander", accepted) == []
     cli_source = open("arena/cli.py", encoding="utf-8").read()
-    assert "choices=(6, 10, 12, 16), default=12" in cli_source
+    assert "choices=(6, 10, 12, 16, 20), default=16" in cli_source
     assert 'run.add_argument("--max-tokens", type=int, default=500)' in cli_source
     safe_diff = """diff --git a/arena/example.py b/arena/example.py
 --- a/arena/example.py
