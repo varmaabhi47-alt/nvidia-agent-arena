@@ -171,6 +171,12 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             result = {"message": f"{type(exc).__name__}: {exc}", "to": [], "tasks": [], "protocol_valid": False}
             status = "error"
 
+        if status == "ok" and not str(result.get("message", "")).strip():
+            status = "error"
+            result["message"] = "The model returned an empty contribution; this agent turn produced no usable content."
+            result["to"] = []
+            result["tasks"] = []
+            result["tool_calls"] = []
         calls_used += 1
         sequence = len(report["conversation"]) + 1
         tool_requests = result.get("tool_calls", []) if status == "ok" else []
