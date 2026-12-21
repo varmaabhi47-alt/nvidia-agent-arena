@@ -1,9 +1,9 @@
 import json
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
-from .research import (format_research_context, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
+from .research import (format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
 from .evidence import audit_citation_evidence
-from .evaluation import audit_metric_claims, audit_transfer_assessments, evaluate_report
+from .evaluation import audit_metric_claims, audit_transfer_assessments, audit_synthesis_claims, evaluate_report
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
 from .client import NvidiaClient
@@ -75,12 +75,67 @@ def test_report_quality_gates():
     assert not report["checks"]["agent_participation"]["passed"]
     assert report["checks"]["agent_participation"]["missing_or_failed_agents"] == ["red_team"]
     assert report["checks"]["unverified_metric_claims"]["passed"]
+    assert report["checks"]["mission_call_budget"]["calls_attempted"] == 2
     base["final_summary"]["text"] = "The system achieves 95% accuracy."
     metric_audit = audit_metric_claims(base)
     assert not metric_audit["passed"] and "95% accuracy" in metric_audit["flagged_claims"][0]
     base["final_summary"]["text"] = "The system targets 95% accuracy; this is not measured."
     assert audit_metric_claims(base)["passed"]
+    base["final_summary"]["text"] = "Barrett (2019) proves five-sigma significance at p < 0.01."
+    synthesis_audit = audit_synthesis_claims(base)
+    assert not synthesis_audit["bibliography_passed"]
+    assert not synthesis_audit["statistical_threshold_passed"]
+    assert not synthesis_audit["internet_search_claim_passed"]
 
+
+
+def test_agent_protocol_rejects_truncated_json():
+    class FakeClient:
+        def __init__(self, text):
+            self.text = text
+        def chat(self, *args, **kwargs):
+            return {"text": self.text, "finish_reason": "length", "attempts": [{"attempt": 1}]}
+    valid = json.dumps({"message": "Specific finding.", "to": [], "tool_calls": [], "tasks": [],
+                        "code_patch": "", "transfer_assessments": []})
+    parsed = run_agent_turn(FakeClient(valid), "science_intelligence", "Test task", [], "fake", 700)
+    assert parsed["protocol_valid"] and parsed["message"] == "Specific finding."
+    truncated = run_agent_turn(FakeClient('{"message":"partial","to":["red_team"],"tasks":['),
+                               "science_intelligence", "Test task", [], "fake", 500)
+    assert not truncated["protocol_valid"]
+
+
+def test_engine_inference_telemetry():
+    from . import engine
+    class FakeTransport:
+        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None):
+            if "final-only Integration Synthesizer" in system:
+                text = "FINAL_SYNTHESIS_OK"
+            else:
+                text = json.dumps({"message": "Concrete finding.", "to": [], "tool_calls": [],
+                                   "tasks": [], "code_patch": "", "transfer_assessments": []})
+            return {"text": text, "latency_seconds": 0.01, "prompt_tokens": 10,
+                    "completion_tokens": 20, "retry_count": 0, "finish_reason": "stop"}
+    models = {role: "fake-model" for role in (*ROLES, "judge")}
+    original_cwd = os.getcwd()
+    try:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            os.chdir(temp_dir)
+            with patch.object(engine, "search_papers", return_value={"papers": [], "errors": []}), \
+                 patch.object(engine, "extract_research_gaps", return_value=[]), \
+                 patch.object(engine, "search_gap_followups", return_value={"papers": [], "searches": [], "errors": []}), \
+                 patch.object(engine, "discover_cross_field_candidates", return_value=[]), \
+                 patch.object(engine, "audit_transfer_prior_art", return_value=[]), \
+                 patch.object(engine, "retrieve_abstract_passages", return_value=[]):
+                report = engine.execute(FakeTransport(), "Run telemetry regression", models, max_calls=6, max_tokens=700)
+    finally:
+        os.chdir(original_cwd)
+    metrics = report["inference_metrics"]
+    assert report["calls_attempted"] == 5
+    assert metrics["requests_attempted"] == 5 and metrics["requests_succeeded"] == 5
+    assert metrics["requests_failed"] == 0 and metrics["retry_count"] == 0
+    assert metrics["prompt_tokens"] == 50 and metrics["completion_tokens"] == 100
+    assert metrics["total_tokens"] == 150 and metrics["max_concurrency"] == 1
+    assert report["quality_diagnostics"]["checks"]["mission_call_budget"]["calls_attempted"] == 5
 
 
 def test_gap_driven_research_planning():
@@ -224,6 +279,8 @@ def test_ranked_abstract_passage_retrieval():
 def run_tests():
     test_nvidia_client_single_budgeted_call()
     test_verbatim_citation_evidence_audit()
+    test_agent_protocol_rejects_truncated_json()
+    test_engine_inference_telemetry()
     test_ranked_abstract_passage_retrieval()
     test_report_quality_gates()
     test_quality_benchmark_fixture()
@@ -334,7 +391,9 @@ def run_tests():
     print("PASS: explicit abstract gaps generate bounded targeted follow-up candidates")
     print("PASS: cross-field transfer assessments require mechanisms, assumptions, falsifiable tests and source references")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
-    print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
+    print("PASS: exact NVIDIA API call accounting, per-agent token/latency telemetry and pre-evaluation counters")
+    print("PASS: truncated specialist JSON is rejected; compact structured outputs are parsed")
+    print("PASS: synthesis source, live-search and sigma/p-value claims are audited")
     print("PASS: full specialist swarm starts by default with reserved synthesis recovery")
     print("PASS: offline self-test (no NVIDIA API calls)")
 
