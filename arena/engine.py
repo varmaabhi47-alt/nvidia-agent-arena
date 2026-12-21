@@ -4,32 +4,51 @@ import time
 import re
 from collections import deque
 from datetime import datetime, timezone
-from .agents import ROLES, run_agent_turn, run_coordinator
+from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
 
 def resolve_initial_agents(task):
     latest = task.rsplit("LATEST USER MESSAGE:", 1)[-1] if "LATEST USER MESSAGE:" in task else task
-    direct = [name for name in ROLES if re.search(r"@" + re.escape(name) + r"\b", latest, re.I)]
-    if re.search(r"@team\b", latest, re.I):
+    if re.search(r"@team\\b", latest, re.I):
         return list(ROLES)
-    return direct or ["lead_researcher"]
+    selected = []
+    for name in ROLES:
+        if re.search(r"@" + re.escape(name) + r"\\b", latest, re.I):
+            selected.append(name)
+    for division in DIVISIONS:
+        if re.search(r"@" + re.escape(division) + r"\\b", latest, re.I):
+            selected.extend(DIVISIONS[division])
+    for alias, canonical in ROLE_ALIASES.items():
+        if re.search(r"@" + re.escape(alias) + r"\\b", latest, re.I):
+            selected.append(canonical)
+    return list(dict.fromkeys(selected)) or ["mission_commander"]
+
+def expand_recipients(recipients, current_role):
+    expanded = []
+    for recipient in recipients:
+        recipient = ROLE_ALIASES.get(str(recipient).lower(), str(recipient).lower())
+        if recipient == "team":
+            expanded.extend(role for role in ROLES if role != current_role)
+        elif recipient in DIVISIONS:
+            expanded.extend(DIVISIONS[recipient])
+        elif recipient in ROLES:
+            expanded.append(recipient)
+    return list(dict.fromkeys(role for role in expanded if role != current_role))
 
 def execute(client, task, models, max_calls=50, max_tokens=500):
     if max_calls not in (6, 10, 12, 16, 50, 100, 200, 500):
         raise ValueError("max_calls must be one of 6, 10, 12, 16, 50, 100, 200 or 500")
     started = time.perf_counter()
-    model = models.get("researcher") or next(iter(models.values()))
+    model = models.get("mission_commander") or next(iter(models.values()))
     report = {
         "task": task,
         "started_at": datetime.now(timezone.utc).isoformat(),
         "models": models,
         "limits": {"max_calls": max_calls, "max_tokens_per_call": max_tokens},
         "conversation": [],
-        "coordination": {"style": "agent-directed, shared-transcript conversation", "turn_limit": max_calls - 1, "agent_roster": list(ROLES), "directly_addressed": []},
+        "organization": {"style": "flat, division-based, outcome ownership", "divisions": DIVISIONS, "agent_roster": list(ROLES)},
+        "coordination": {"style": "agent-directed shared-transcript collaboration", "turn_limit": max_calls - 1, "agent_roster": list(ROLES), "directly_addressed": []},
     }
 
-    # One opening message starts the conversation. From there, agents choose
-    # recipients; the queue is a routing mechanism, not a prescribed round.
-    # Direct mentions let the user address one specialist or the whole team.
     pending = deque(resolve_initial_agents(task))
     queued = set(pending)
     report["coordination"]["directly_addressed"] = list(pending)
@@ -46,13 +65,11 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             result = {"message": f"{type(exc).__name__}: {exc}", "to": [], "protocol_valid": False}
             status = "error"
         calls_used += 1
-        recipients = result.get("to", [])
-        if "team" in recipients:
-            recipients = [name for name in ROLES if name != role]
-        recipients = [name for name in recipients if name in ROLES and name != role]
+        recipients = expand_recipients(result.get("to", []), role)
         report["conversation"].append({
             "sequence": len(report["conversation"]) + 1,
             "from": role,
+            "division": next((d for d, members in DIVISIONS.items() if role in members), "unassigned"),
             "to": recipients if recipients else "conversation ended",
             "status": status,
             "text": result.get("message", ""),
