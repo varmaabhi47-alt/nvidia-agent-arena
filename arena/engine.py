@@ -137,9 +137,9 @@ def build_deterministic_synthesis(task, conversation, error):
     return "\n".join(lines)
 
 
-def execute(client, task, models, max_calls=50, max_tokens=500):
-    if max_calls not in (6, 10, 12, 16, 50, 100, 200, 500):
-        raise ValueError("max_calls must be one of 6, 10, 12, 16, 50, 100, 200 or 500")
+def execute(client, task, models, max_calls=12, max_tokens=500):
+    if max_calls not in (6, 10, 12, 16):
+        raise ValueError("max_calls must be one of 6, 10, 12 or 16")
     started = time.perf_counter()
     model = models.get("mission_commander") or next(iter(models.values()))
     research_result = search_papers(task, per_source=5)
@@ -361,7 +361,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                 "status": "ok",
                 **record_inference("integration_synthesizer", run_coordinator(
                     client, task, report["conversation"], synthesis_model,
-                    max_tokens=4096, task_board=report["task_board"],
+                    max_tokens=max_tokens, task_board=report["task_board"],
                     research_context=research_context, reasoning_budget=768,
                 )),
                 "synthesis_mode": "nvidia",
@@ -375,7 +375,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                         "status": "ok",
                         **record_inference("integration_synthesizer", run_coordinator(
                             client, task, report["conversation"], synthesis_model,
-                            max_tokens=3072, task_board=report["task_board"],
+                            max_tokens=max_tokens, task_board=report["task_board"],
                             research_context=research_context, reasoning_budget=384,
                             recovery=True,
                         )),
