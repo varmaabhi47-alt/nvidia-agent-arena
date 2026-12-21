@@ -13,11 +13,11 @@ on:
         type: string
         default: "Investigate a difficult problem, challenge assumptions, and propose a testable solution."
       max_calls:
-        description: "Maximum total NVIDIA calls (including final summary)"
+        description: "Hard ceiling for total NVIDIA calls, including final summary; actual use may be lower"
         required: true
         type: choice
-        options: ["12", "16", "10", "6"]
-        default: "12"
+        options: ["50", "100", "200", "500", "16", "12", "10", "6"]
+        default: "50"
       max_tokens:
         description: "Maximum output tokens per call"
         required: true
@@ -43,7 +43,7 @@ jobs:
   live-arena:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
