@@ -1,50 +1,41 @@
 # NVIDIA Agent Arena
 
-A GitHub-hosted experiment harness for a real multi-agent workflow using NVIDIA-hosted NIM chat-completions models.
+A GitHub-hosted multi-agent experiment using NVIDIA-hosted NIM chat-completions models.
 
-## Run it from GitHub (one secret only)
-1. Open **Settings → Secrets and variables → Actions** in this repository.
-2. Create a repository secret named `NVIDIA_API_KEY` and paste your NVIDIA API key there. Never put the key in a file or chat.
-3. Open **Actions → NVIDIA Agent Arena → Run workflow**.
-4. Enter a task and choose the call/token limits. The workflow discovers an available model automatically, runs the agents, and uploads a JSON report as a workflow artifact.
+## Run from GitHub
+1. Store your NVIDIA key as the repository secret `NVIDIA_API_KEY`.
+2. Open **Actions → NVIDIA Agent Arena → Run workflow**.
+3. Enter the task. Keep **10 calls** for the full team discussion, or choose 6 for the basic panel.
+4. Open the run logs to watch every reply, or download the JSON artifact **nvidia-agent-arena-transcript** for the complete conversation.
 
-No model IDs or other secrets are required for the GitHub workflow. Automatic model selection is a best-effort choice from the models visible to the key; availability and compatibility are ultimately controlled by NVIDIA.
+## Full discussion workflow (10 calls)
+1. Researcher, Solver, Skeptic and Verifier independently respond in parallel (4 calls).
+2. Each specialist reads the other three first-round replies and writes a second-round response (4 calls).
+3. Critic audits the first and second rounds (1 call).
+4. Judge synthesizes the discussion and unresolved disagreements (1 call).
 
-## Workflow
-1. Researcher, Solver, Skeptic and Verifier run as four concurrent specialist calls.
-2. Critic reviews their outputs for contradictions, unsupported claims and missing tests.
-3. Judge synthesizes a final answer and records uncertainty.
+The JSON report preserves every full response in chronological conversation entries, including sender, recipient, round and status. The workflow also prints the full transcript in the Actions logs.
 
-The default run uses 6 calls: 4 specialists + 1 critic + 1 judge. The call cap can be reduced to 4 or 5. The same automatically selected model is used for all roles; role prompts differ, but they are not independent models.
+The same automatically selected model is used for all roles; the role prompts differ, but these are not separate independent models.
+
+## Call limits
+- **10 calls:** full peer discussion, critic and judge.
+- **6 calls:** first-round panel, critic and judge; no peer reply round.
+- Token limit applies per call. NVIDIA rate limits and free-tier quotas vary.
+
+## Safety and limitations
+- No paid-provider fallback, automatic billing, purchases, or background agent loop.
+- Agents do not browse the web or execute arbitrary tools.
+- The Judge is not a truth oracle; treat outputs as hypotheses requiring verification.
+- Reports are retained as GitHub Actions artifacts for 7 days.
+- Never print, commit, or share the API key.
 
 ## Local use
-- Python 3.10+
-- NVIDIA API key from https://build.nvidia.com/
-- Network access
+Python 3.10+ and a NVIDIA API key are required.
 
 ```bash
 python -m pip install -r requirements.txt
 cp .env.example .env
-```
-
-Set `NVIDIA_API_KEY` in `.env`. For local automatic selection:
-```bash
 python -m arena.cli selftest
-python -m arena.cli models
-python -m arena.cli run "Design a robust method to detect fabricated historical citations." --auto-model
+python -m arena.cli run "Your research task" --auto-model --max-calls 10
 ```
-
-For different models per role, set the five `AGENT_MODEL_*` variables in `.env` and omit `--auto-model`.
-
-## Limits and safety
-- No paid-provider fallback, automatic billing, purchases, or background agent loop.
-- NVIDIA hosted model availability, rate limits and trial quotas vary; this is not unlimited inference.
-- GitHub Actions runs only when manually triggered for live inference. Ordinary pushes/PRs run offline self-tests only.
-- The workflow stores the experiment JSON as a downloadable artifact for 7 days.
-- Never print, commit, or share the API key. GitHub masks configured secrets in logs, but the code also avoids printing it.
-
-## Current limitations
-- Agents do not browse the web or execute arbitrary tools.
-- The judge is not a truth oracle.
-- No persistent memory or autonomous background loop.
-- Automatic model selection is heuristic; some listed models may not support chat completions.
