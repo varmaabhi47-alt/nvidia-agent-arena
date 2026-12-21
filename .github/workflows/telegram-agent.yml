@@ -1,8 +1,6 @@
 name: Arena Telegram Mission
 
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   push:
     branches: [main]
     paths:
