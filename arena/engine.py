@@ -17,17 +17,18 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         "models": models,
         "limits": {"max_calls": max_calls, "max_tokens_per_call": max_tokens},
         "conversation": [],
-        "coordination": {"style": "agent-directed, shared-transcript conversation", "turn_limit": max_calls - 1, "agent_roster": list(ROLES), "directly_addressed": list(pending)},
+        "coordination": {"style": "agent-directed, shared-transcript conversation", "turn_limit": max_calls - 1, "agent_roster": list(ROLES), "directly_addressed": []},
     }
 
     # One opening message starts the conversation. From there, agents choose
     # recipients; the queue is a routing mechanism, not a prescribed round.
     # Direct mentions let the user address one specialist or the whole team.
-    direct = [name for name in ROLES if re.search(r"@" + re.escape(name) + r"\\b", task, re.I)]
+    direct = [name for name in ROLES if re.search(r"@" + re.escape(name) + r"\b", task, re.I)]
     if re.search(r"@team\\b", task, re.I):
         direct = list(ROLES)
     pending = deque(direct or ["lead_researcher"])
     queued = set(pending)
+    report["coordination"]["directly_addressed"] = list(pending)
     turns_by_agent = {role: 0 for role in ROLES}
     calls_used = 0
     while pending and calls_used < max_calls - 1:
