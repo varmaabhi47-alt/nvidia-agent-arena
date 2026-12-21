@@ -2,7 +2,7 @@ name: NVIDIA Agent Arena
 
 on:
   push:
-    branches: [main]
+    branches: [main, integration/telegram-mesh-grounded-engine]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -46,6 +46,15 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m arena.cli selftest
       - run: node --check worker/index.js
+      - run: node --check worker/agent-mesh.js
+      - name: Validate D1 agent mesh migration SQL
+        run: |
+          python - <<'PY'
+          import sqlite3
+          db = sqlite3.connect(':memory:')
+          db.executescript(open('worker/agent-comms-schema.sql', encoding='utf-8').read())
+          print('agent mesh schema SQL: OK')
+          PY
 
   live-arena:
     if: github.event_name == 'workflow_dispatch'
