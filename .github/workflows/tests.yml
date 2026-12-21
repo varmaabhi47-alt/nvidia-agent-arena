@@ -23,7 +23,7 @@ on:
         required: true
         type: choice
         options: ["250", "500", "700"]
-        default: "500"
+        default: "700"
 
 permissions:
   contents: read
