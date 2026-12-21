@@ -333,10 +333,11 @@ def test_arxiv_search_relaxes_once_when_strict_query_is_empty():
     crossref_empty = json.dumps({"message": {"items": []}}).encode()
     semantic_empty = json.dumps({"data": []}).encode()
     with patch.object(research, "_get", side_effect=[
-        openalex_empty, crossref_empty, semantic_empty, empty_feed, fallback_feed
+        openalex_empty, openalex_empty, crossref_empty, crossref_empty,
+        semantic_empty, semantic_empty, empty_feed, fallback_feed
     ]) as mocked:
         result = research.search_papers("neural retrieval sparse documents", per_source=2)
-    assert mocked.call_count == 5
+    assert mocked.call_count == 8
     assert len(result["papers"]) == 1
     assert result["papers"][0]["source"] == "arXiv"
     assert [item["strategy"] for item in result["arxiv_search_attempts"]] == [
