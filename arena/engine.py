@@ -268,6 +268,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             "to": recipients if recipients else "conversation ended",
             "status": status,
             "text": result.get("message", ""),
+            "transfer_assessments": result.get("transfer_assessments", []),
             "protocol_valid": result.get("protocol_valid", False),
             "latency_seconds": result.get("latency_seconds"),
             "model": result.get("model", models.get(role, model)),
