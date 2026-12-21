@@ -16,8 +16,8 @@ on:
         description: "Hard ceiling for total NVIDIA calls, including final summary"
         required: true
         type: choice
-        options: ["16", "12", "10", "6"]
-        default: "12"
+        options: ["20", "16", "12", "10", "6"]
+        default: "16"
       max_tokens:
         description: "Maximum output tokens per call"
         required: true
