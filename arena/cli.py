@@ -21,8 +21,8 @@ def main():
     commands.add_parser("models")
     run = commands.add_parser("run")
     run.add_argument("task")
-    run.add_argument("--max-calls", type=int, choices=(6, 10, 12, 16, 50, 100, 200, 500), default=16)
-    run.add_argument("--max-tokens", type=int, default=700)
+    run.add_argument("--max-calls", type=int, choices=(6, 10, 12, 16), default=12)
+    run.add_argument("--max-tokens", type=int, default=500)
     run.add_argument("--auto-model", action="store_true", help="Use the default NVIDIA model or ARENA_MODEL override without a discovery request")
     run.add_argument("--client-backend", choices=("openai", "pydantic_ai"),
                      default=os.getenv("ARENA_CLIENT_BACKEND", "openai"),

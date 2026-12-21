@@ -2,7 +2,7 @@ import json
 import os
 import tempfile
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
-from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
+from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution
 from .research import (format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
 from .evidence import audit_citation_evidence
 from .evaluation import audit_metric_claims, audit_transfer_assessments, audit_synthesis_claims, evaluate_report
@@ -134,6 +134,10 @@ def test_report_quality_gates():
     assert not synthesis_audit["bibliography_passed"]
     assert not synthesis_audit["statistical_threshold_passed"]
     assert not synthesis_audit["internet_search_claim_passed"]
+    base["final_summary"]["text"] = "The Born-rule 50% success baseline is expected; an attenuated laser is a single-photon source."
+    science_audit = audit_synthesis_claims(base)
+    assert not science_audit["scientific_sanity_passed"]
+    assert len(science_audit["scientific_sanity_flags"]) >= 2
 
 
 
@@ -155,7 +159,10 @@ def test_agent_protocol_rejects_truncated_json():
 def test_engine_inference_telemetry():
     from . import engine
     class FakeTransport:
+        def __init__(self):
+            self.requested_token_caps = []
         def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None):
+            self.requested_token_caps.append(max_tokens)
             if "final-only Integration Synthesizer" in system:
                 text = "FINAL_SYNTHESIS_OK"
             else:
@@ -174,7 +181,8 @@ def test_engine_inference_telemetry():
                  patch.object(engine, "discover_cross_field_candidates", return_value=[]), \
                  patch.object(engine, "audit_transfer_prior_art", return_value=[]), \
                  patch.object(engine, "retrieve_abstract_passages", return_value=[]):
-                report = engine.execute(FakeTransport(), "Run telemetry regression", models, max_calls=6, max_tokens=700)
+                transport = FakeTransport()
+                report = engine.execute(transport, "Run telemetry regression", models, max_calls=6, max_tokens=700)
     finally:
         os.chdir(original_cwd)
     metrics = report["inference_metrics"]
@@ -184,6 +192,10 @@ def test_engine_inference_telemetry():
     assert metrics["prompt_tokens"] == 50 and metrics["completion_tokens"] == 100
     assert metrics["total_tokens"] == 150 and metrics["max_concurrency"] == 1
     assert report["quality_diagnostics"]["checks"]["mission_call_budget"]["calls_attempted"] == 5
+    assert report["calls_attempted"] == metrics["requests_attempted"] == len(transport.requested_token_caps)
+    assert max(transport.requested_token_caps) <= 700
+    assert transport.requested_token_caps[-1] == 700
+    assert report["call_accounting"]["matches"]
 
 
 def test_gap_driven_research_planning():
@@ -352,7 +364,17 @@ def run_tests():
     engine_source = open("arena/engine.py", encoding="utf-8").read()
     assert "task_board" in engine_source and "while pending" in engine_source
     assert "max_calls - 2" in engine_source and "build_deterministic_synthesis" in engine_source
-    assert inspect.signature(execute).parameters["max_calls"].default == 16
+    assert inspect.signature(execute).parameters["max_calls"].default == 12
+    ordered = order_initial_agents("Investigate a scientific research question", list(ACTIVE_ROLES))
+    assert "verification_engineer" in ordered[:10] and "red_team" in ordered[:10]
+    duplicate = "The proposed mechanism requires independent measurements, calibration controls, preregistered criteria, and replication across separate test environments."
+    assert _is_repetitive_contribution(duplicate, [{"from": "science_intelligence", "status": "ok", "text": duplicate}])
+    assert not _is_repetitive_contribution("A distinct falsification experiment tests the competing causal mechanism using an independent baseline.", [])
+    try:
+        execute(None, "Reject an over-budget run", {}, max_calls=50, max_tokens=500)
+        raise AssertionError("mission budgets above 16 must be rejected")
+    except ValueError:
+        pass
     assert "owned_tasks" in inspect.signature(run_agent_turn).parameters
     assert "research_context" in inspect.signature(run_agent_turn).parameters
     assert "arXiv" in format_research_context({"papers":[{"title":"Example","source":"arXiv","url":"https://arxiv.org/abs/1234"}]})
@@ -441,6 +463,10 @@ def run_tests():
     print("PASS: cross-field transfer assessments require mechanisms, assumptions, falsifiable tests and source references")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: PydanticAI v2 adapter one-run, zero-retry and NVIDIA reasoning-budget contract")
+    print("PASS: hard 16-call ceiling, 12-call default, bounded synthesis tokens and exact request accounting")
+    print("PASS: invalid agent protocol and near-duplicate contributions cannot count as successful work")
+    print("PASS: independent verification and red-team reviewers are scheduled within the call budget")
+    print("PASS: scientific sanity gates flag unsupported quantum baselines and photon-source claims")
     print("PASS: exact NVIDIA API call accounting, per-agent token/latency telemetry and pre-evaluation counters")
     print("PASS: truncated specialist JSON is rejected; compact structured outputs are parsed")
     print("PASS: synthesis source, live-search and sigma/p-value claims are audited")

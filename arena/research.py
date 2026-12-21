@@ -105,7 +105,28 @@ def search_papers(task, per_source=5):
         if key and key not in seen and paper.get("title"):
             seen.add(key)
             unique.append(paper)
-    return {"papers": unique[:10], "errors": errors, "query_terms": terms[:10]}
+    query_terms = set(terms)
+    ranked, rejected_irrelevant = [], 0
+    for paper in unique:
+        title_terms = set(_tokens(paper.get("title", "")))
+        abstract_terms = set(_tokens(paper.get("abstract", "")))
+        overlap = query_terms & (title_terms | abstract_terms)
+        if len(overlap) < min(2, len(query_terms)):
+            rejected_irrelevant += 1
+            continue
+        title_overlap = query_terms & title_terms
+        score = len(overlap) / max(1, len(query_terms)) + 0.2 * len(title_overlap) / max(1, len(query_terms))
+        paper["search_relevance_score"] = round(score, 4)
+        paper["search_relevance_terms"] = sorted(overlap)
+        ranked.append(paper)
+    ranked.sort(key=lambda paper: (-paper.get("search_relevance_score", 0), paper.get("title", "").casefold()))
+    return {
+        "papers": ranked[:10],
+        "errors": errors,
+        "query_terms": terms[:10],
+        "rejected_irrelevant_results": rejected_irrelevant,
+        "relevance_filter": "minimum_two_query_term_overlap",
+    }
 
 def _tokens(text):
     return [

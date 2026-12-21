@@ -11,19 +11,19 @@ on:
         description: "What should the research team investigate?"
         required: true
         type: string
-        default: "Investigate a difficult problem, identify research leads, challenge assumptions, and propose falsifiable tests."
+        # No generic default: require a specific user-supplied research question.
       max_calls:
         description: "Hard ceiling for total NVIDIA calls, including final summary"
         required: true
         type: choice
-        options: ["50", "100", "200", "500", "16", "12", "10", "6"]
-        default: "16"
+        options: ["16", "12", "10", "6"]
+        default: "12"
       max_tokens:
         description: "Maximum output tokens per call"
         required: true
         type: choice
         options: ["250", "500", "700"]
-        default: "700"
+        default: "500"
       client_backend:
         description: "Inference transport for the live team run"
         required: true

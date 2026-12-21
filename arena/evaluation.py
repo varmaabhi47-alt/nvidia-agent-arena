@@ -95,8 +95,21 @@ def audit_synthesis_claims(report):
     urls = re.findall(r"https?://[^\s)\]>]+", content)
     unverified_urls = [url for url in urls if url.rstrip(".,)") not in known_urls]
     has_five_sigma = bool(re.search(r"five[- ]sigma|5\s*σ|5\s*sigma", content, re.I))
+    has_three_sigma = bool(re.search(r"three[- ]sigma|3\s*σ|3\s*sigma", content, re.I))
     has_loose_p = bool(re.search(r"p\s*(?:<|≤|less than)\s*0?\.0?1\b", content, re.I))
-    sigma_mismatch = has_five_sigma and has_loose_p
+    equivalence_language = bool(re.search(r"equivalent|corresponds? to|same as|equals?|i\.e\.", content, re.I))
+    sigma_mismatch = (has_five_sigma and has_loose_p) or (has_three_sigma and has_loose_p and equivalence_language)
+
+    scientific_flags = []
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", content):
+        if re.search(r"born(?:'s)?[- ]rule", sentence, re.I) and re.search(r"50\s*%|0\.5\b", sentence) and not re.search(r"not (?:automatically )?(?:assumed|necessarily)|is not 50", sentence, re.I):
+            scientific_flags.append({"type": "unjustified_born_rule_half_probability", "claim": sentence.strip()[:260]})
+        if re.search(r"attenuat(?:ed|ing) laser", sentence, re.I) and re.search(r"single[- ]photon source", sentence, re.I) and not re.search(r"not (?:a )?(?:deterministic )?single[- ]photon", sentence, re.I):
+            scientific_flags.append({"type": "attenuated_laser_mislabeled_as_single_photon_source", "claim": sentence.strip()[:260]})
+        if re.search(r"observer[- ]specific", sentence, re.I) and re.search(r"non[- ]?replic|not reproducible", sentence, re.I):
+            scientific_flags.append({"type": "unsupported_observer_specific_nonreplicability", "claim": sentence.strip()[:260]})
+        if re.search(r"\bN\s*[≈~=]\s*\d+", sentence) and re.search(r"\b(?:sigma|significance|p\s*[<≤])", sentence, re.I) and not re.search(r"power analysis|statistical power|sample-size calculation", sentence, re.I):
+            scientific_flags.append({"type": "sample_size_without_power_analysis", "claim": sentence.strip()[:260]})
     tool_calls = int(report.get("internet_tools", {}).get("calls_used", 0) or 0)
     unsupported_search_claim = tool_calls == 0 and bool(re.search(
         r"\b(?:we|agents?)\s+(?:searched|search|queried)|targeted\s+(?:web|arxiv|semantic scholar).*search|searches?\s+(?:were|was)\s+performed",
@@ -110,6 +123,8 @@ def audit_synthesis_claims(report):
         "five_sigma_and_p_below_0_01_conflated": sigma_mismatch,
         "internet_search_claim_passed": not unsupported_search_claim,
         "claims_live_search_without_tool_calls": unsupported_search_claim,
+        "scientific_sanity_passed": not scientific_flags,
+        "scientific_sanity_flags": scientific_flags,
     }
 
 
@@ -122,7 +137,7 @@ def evaluate_report(report):
     agent_messages = [item for item in agent_messages if item.get("status") != "tool_result"]
     total_agents = len(agent_messages)
     protocol_valid = sum(bool(item.get("protocol_valid")) for item in agent_messages)
-    agent_errors = sum(item.get("status") == "error" for item in agent_messages)
+    agent_errors = sum(item.get("status") != "ok" for item in agent_messages)
 
     papers = report.get("research", {}).get("papers", [])
     valid_refs = {f"R{i}" for i in range(1, len(papers) + 1)}
@@ -151,6 +166,8 @@ def evaluate_report(report):
     tool_limit = int(tool_report.get("max_calls", 12) or 12)
     call_limit = int(report.get("limits", {}).get("max_calls", 0) or 0)
     calls_attempted = int(report.get("calls_attempted", 0) or 0)
+    transport_attempted = int(report.get("inference_metrics", {}).get("requests_attempted", calls_attempted) or 0)
+    call_accounting_matches = calls_attempted == transport_attempted
 
     checks = {
         "agent_protocol_validity": {
@@ -184,8 +201,10 @@ def evaluate_report(report):
             "limit": tool_limit,
         },
         "mission_call_budget": {
-            "passed": call_limit == 0 or 0 <= calls_attempted <= call_limit,
+            "passed": (call_limit == 0 or 0 <= calls_attempted <= call_limit) and call_accounting_matches,
             "calls_attempted": calls_attempted,
+            "transport_requests_attempted": transport_attempted,
+            "accounting_matches": call_accounting_matches,
             "limit": call_limit,
         },
         "final_summary": {
@@ -210,8 +229,12 @@ def evaluate_report(report):
     transfer_audit = audit_transfer_assessments(report)
     checks["mechanism_transfer_completeness"] = {"passed": transfer_audit["passed"], "candidate_count": transfer_audit["candidate_count"], "assessed_count": transfer_audit["assessed_count"], "missing_or_incomplete": transfer_audit["missing_or_incomplete"]}
     evidence_audit = audit_citation_evidence(report)
+    evidence_required = bool(report.get("research", {}).get("papers")) and any(
+        item.get("status") == "ok" for item in agent_messages
+    )
     checks["citation_excerpt_verification"] = {
-        "passed": evidence_audit["passed"],
+        "passed": evidence_audit["passed"] and (not evidence_required or evidence_audit["checked_excerpts"] > 0),
+        "evidence_required_when_papers_available": evidence_required,
         "checked_excerpts": evidence_audit["checked_excerpts"],
         "valid_excerpts": evidence_audit["valid_excerpts"],
         "missing_excerpts": evidence_audit["missing_excerpts"],
@@ -231,6 +254,10 @@ def evaluate_report(report):
         "passed": synthesis_audit["internet_search_claim_passed"],
         "calls_used": int(report.get("internet_tools", {}).get("calls_used", 0) or 0),
         "claims_live_search_without_tool_calls": synthesis_audit["claims_live_search_without_tool_calls"],
+    }
+    checks["scientific_claim_sanity"] = {
+        "passed": synthesis_audit["scientific_sanity_passed"],
+        "flags": synthesis_audit["scientific_sanity_flags"],
     }
     failed = [name for name, result in checks.items() if not result["passed"]]
     return {
