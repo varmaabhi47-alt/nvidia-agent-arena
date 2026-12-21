@@ -38,6 +38,34 @@ async function telegramSend(env, chatId, text) {
   return response.json();
 }
 
+async function triggerTelegramRunner(env) {
+  if (!env.ARENA_GITHUB_TOKEN) return { ok: false, reason: "missing_token" };
+  const endpoint = "https://api.github.com/repos/varmaabhi47-alt/nvidia-agent-arena/actions/workflows/telegram-agent.yml/dispatches";
+  let last = { ok: false, reason: "unknown" };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Accept": "application/vnd.github+json",
+          "Authorization": "Bearer " + env.ARENA_GITHUB_TOKEN,
+          "X-GitHub-Api-Version": "2022-11-28",
+          "Content-Type": "application/json",
+          "User-Agent": "NVIDIA-Agent-Arena-Telegram"
+        },
+        body: JSON.stringify({ ref: "main", inputs: { register_webhook: "false" } })
+      });
+      if (response.status === 204) return { ok: true, status: 204 };
+      const detail = (await response.text()).slice(0, 500);
+      last = { ok: false, status: response.status, detail };
+      if (response.status !== 429 && response.status < 500) break;
+    } catch (error) {
+      last = { ok: false, reason: error && error.name ? error.name : "network_error" };
+    }
+  }
+  return last;
+}
+
 async function telegramWebhook(request, env) {
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) {
     return json({ error: "Telegram bot token and webhook secret are not configured." }, 503);
@@ -78,7 +106,24 @@ async function telegramWebhook(request, env) {
     return json({ ok: true });
   }
   if (!env.DB) return json({ error: "Cloudflare D1 binding DB is missing." }, 503);
-  await env.DB.prepare("DELETE FROM telegram_jobs WHERE created_at < ? AND status IN ('completed','failed')").bind(Date.now() - 7 * 24 * 60 * 60 * 1000).run();
+  const now = Date.now();
+  await env.DB.prepare("DELETE FROM telegram_jobs WHERE created_at < ? AND status IN ('completed','failed')").bind(now - 7 * 24 * 60 * 60 * 1000).run();
+  // Recover abandoned claims after a runner crash, without disturbing a live mission.
+  await env.DB.prepare("UPDATE telegram_jobs SET status='failed', finished_at=? WHERE status='running' AND created_at < ?").bind(now, now - 60 * 60 * 1000).run();
+  const active = await env.DB.prepare("SELECT job_id, status FROM telegram_jobs WHERE status IN ('queued','running') ORDER BY created_at ASC LIMIT 1").first();
+  if (active) {
+    if (active.status === "queued") {
+      const trigger = await triggerTelegramRunner(env);
+      try {
+        await telegramSend(env, message.chat.id, trigger.ok
+          ? "Your message arrived. A previous mission is already queued; I've triggered the Arena runner to process it."
+          : "A previous mission is already queued. I tried to start the runner, but GitHub returned " + (trigger.status || trigger.reason) + ". Your queued mission is preserved.");
+      } catch {}
+    } else {
+      try { await telegramSend(env, message.chat.id, "Arena is currently running another mission. Please wait for its reply before sending another."); } catch {}
+    }
+    return json({ ok: true, existing_job: active.job_id, status: active.status });
+  }
   const jobId = crypto.randomUUID();
   const updateId = Number.isSafeInteger(update.update_id) ? update.update_id : null;
   try {
@@ -96,31 +141,14 @@ async function telegramWebhook(request, env) {
     try { await telegramSend(env, message.chat.id, "I couldn't queue that mission. Please try again shortly."); } catch {}
     return json({ ok: true });
   }
-  // Trigger the same full GitHub Actions mission runner immediately.
-  // If the narrowly scoped token is absent or GitHub is unavailable, the scheduled
-  // queue poller remains as a free fallback.
-  let dispatched = false;
-  if (env.ARENA_GITHUB_TOKEN) {
-    try {
-      const trigger = await fetch("https://api.github.com/repos/varmaabhi47-alt/nvidia-agent-arena/actions/workflows/telegram-agent.yml/dispatches", {
-        method: "POST",
-        headers: {
-          "Accept": "application/vnd.github+json",
-          "Authorization": "Bearer " + env.ARENA_GITHUB_TOKEN,
-          "X-GitHub-Api-Version": "2022-11-28",
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ ref: "main", inputs: { register_webhook: "false" } })
-      });
-      dispatched = trigger.status === 204;
-    } catch {}
-  }
+  // Trigger the full GitHub Actions runner immediately and report actionable failures.
+  const trigger = await triggerTelegramRunner(env);
   try {
-    await telegramSend(env, message.chat.id, dispatched
+    await telegramSend(env, message.chat.id, trigger.ok
       ? "Mission accepted. I've triggered the full Arena runner now."
-      : "Mission queued. The scheduled Arena runner will pick it up shortly. Instant triggering is not configured yet.");
+      : "Mission safely queued, but GitHub Actions could not be triggered (HTTP " + (trigger.status || trigger.reason) + "). The task is preserved; check the Arena GitHub Actions permissions/ARENA_GITHUB_TOKEN.");
   } catch {}
-  return json({ ok: true, dispatched });
+  return json({ ok: true, dispatched: trigger.ok, trigger_status: trigger.status || null, trigger_reason: trigger.reason || null });
 }
 
 async function telegramInternal(request, env, url) {
