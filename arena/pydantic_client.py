@@ -6,12 +6,15 @@ the underlying OpenAI SDK, and closes its HTTP client.
 """
 import asyncio
 import time
+from openai import OpenAI
 
 
 class NvidiaPydanticClient:
     def __init__(self, api_key: str, base_url: str):
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
+        # Model discovery uses this metadata-only client; inference uses PydanticAI.
+        self.client = OpenAI(api_key=api_key, base_url=self.base_url, timeout=90, max_retries=0)
 
     async def _chat_async(self, model: str, system: str, user: str,
                           max_tokens: int, temperature: float,
