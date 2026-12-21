@@ -6,7 +6,7 @@ from collections import deque
 from datetime import datetime, timezone
 
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
-from .research import (search_papers, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
+from .research import (search_papers, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, deduplicate_papers)
 from .internet import execute_tool_call, TOOL_CATALOG
 from .evaluation import evaluate_report
 
@@ -191,13 +191,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
     primary_papers = list(research_result.get("papers", []))
     gaps = extract_research_gaps(primary_papers, max_gaps=3)
     followup = search_gap_followups(gaps, per_source=2, max_gaps=3)
-    merged_papers = list(primary_papers)
-    seen_papers = {(str(p.get("url") or p.get("title") or "").lower()) for p in primary_papers}
-    for paper in followup.get("papers", []):
-        key = str(paper.get("url") or paper.get("title") or "").lower()
-        if key and key not in seen_papers:
-            seen_papers.add(key)
-            merged_papers.append(paper)
+    merged_papers = deduplicate_papers(primary_papers + followup.get("papers", []))
     research_result["papers"] = merged_papers
     research_result["research_gaps"] = gaps
     research_result["followup_searches"] = followup.get("searches", [])
