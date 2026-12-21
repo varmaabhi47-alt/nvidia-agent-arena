@@ -329,6 +329,74 @@ def discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k
     return output[:max(1, min(int(top_k), 20))]
 
 
+
+def audit_transfer_prior_art(candidates, gaps, papers):
+    """Screen the already-retrieved corpus for papers connecting both sides of a transfer.
+
+    This is a lexical prior-art warning system, not a novelty search or proof of
+    precedence. It makes no additional network or model calls.
+    """
+    gap_by_id = {item.get("gap_id"): item for item in (gaps or [])}
+    results = []
+    for candidate in candidates or []:
+        gap = gap_by_id.get(candidate.get("gap_id"), {})
+        problem_terms = set(_tokens(gap.get("statement", "") + " " + gap.get("query", "")))
+        method_index = None
+        for index, paper in enumerate(papers or [], 1):
+            if paper.get("reference") == candidate.get("method_reference"):
+                method_index = index - 1
+                break
+        method_paper = (papers or [])[method_index] if method_index is not None else {}
+        method_terms = set(_tokens(method_paper.get("title", "") + " " + method_paper.get("abstract", "")))
+        # Focus on candidate-specific method concepts, not generic query boilerplate.
+        method_terms -= problem_terms
+        possible = []
+        for index, paper in enumerate(papers or [], 1):
+            reference = paper.get("reference") or f"R{index}"
+            if reference in {candidate.get("source_reference"), candidate.get("method_reference")}:
+                continue
+            corpus_terms = set(_tokens(paper.get("title", "") + " " + paper.get("abstract", "")))
+            problem_overlap = sorted(problem_terms & corpus_terms)
+            method_overlap = sorted(method_terms & corpus_terms)
+            if len(problem_overlap) >= 2 and len(method_overlap) >= 2:
+                possible.append({
+                    "reference": reference,
+                    "title": _clean(paper.get("title"), 200),
+                    "problem_overlap": problem_overlap[:8],
+                    "method_overlap": method_overlap[:8],
+                    "status": "possible_related_prior_work",
+                })
+        results.append({
+            "gap_id": candidate.get("gap_id"),
+            "source_reference": candidate.get("source_reference"),
+            "method_reference": candidate.get("method_reference"),
+            "status": "possible_prior_art_found_in_retrieved_corpus" if possible else "no_lexical_prior_art_match_in_retrieved_corpus",
+            "scope": "retrieved_corpus_only_not_exhaustive",
+            "possible_related_work": possible[:5],
+            "novelty_claim_allowed": False,
+        })
+    return results
+
+
+def format_transfer_prior_art_context(audits):
+    if not audits:
+        return "No cross-field transfer candidates to screen for prior work."
+    lines = [
+        "## Preliminary prior-work screen",
+        "This checks only the papers already retrieved for this mission. No match does NOT establish novelty; no novelty claim is permitted.",
+    ]
+    for audit in audits:
+        lines.append(f"- {audit['gap_id']} ({audit['source_reference']} -> {audit['method_reference']}): {audit['status']}.")
+        for item in audit.get("possible_related_work", []):
+            lines.append(
+                f"  Possible related work [{item['reference']}] {item['title']}; "
+                f"problem terms={', '.join(item['problem_overlap'])}; "
+                f"method terms={', '.join(item['method_overlap'])}."
+            )
+        lines.append("  Required: run broader targeted prior-work searches before discussing novelty.")
+    return "\\n".join(lines)
+
+
 def format_cross_field_context(candidates):
     if not candidates:
         return "No defensible cross-field candidates were identified by the current coarse field and lexical filters."
