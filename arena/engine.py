@@ -310,6 +310,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
     budget_plan = call_budget_plan(max_calls)
     report["limits"]["budget_plan"] = budget_plan
     report["coordination"]["budget_plan"] = budget_plan
+    report["coordination"]["turn_limit"] = max_calls - budget_plan["synthesis_reserve"]
 
     # Mandatory source-acquisition step: use the read-only scholarly tool path,
     # record the raw result, and pass it to specialists. No evidence is fabricated.
