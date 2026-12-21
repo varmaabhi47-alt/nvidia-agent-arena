@@ -23,9 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out isolated PydanticAI experiment branch
+        uses: actions/checkout@v4
         with:
-          ref: test/nvidia-compat-smoke
+          ref: experiment/pydantic-ai-adapter
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
