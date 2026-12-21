@@ -5,6 +5,7 @@ from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
 from .client import NvidiaClient
 import inspect
+import json
 import os
 import tempfile
 from unittest.mock import patch
