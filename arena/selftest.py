@@ -210,6 +210,31 @@ def test_engine_inference_telemetry():
     assert report["call_accounting"]["matches"]
 
 
+def test_arxiv_search_relaxes_once_when_strict_query_is_empty():
+    from . import research
+    empty_feed = b'<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
+    fallback_feed = b\'''<feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <title>Neural retrieval for sparse documents</title>
+        <published>2024-01-01T00:00:00Z</published>
+        <summary>Neural retrieval improves sparse documents and robust search under vocabulary shift.</summary>
+        <author><name>Example Author</name></author>
+        <link rel="alternate" href="https://arxiv.org/abs/2401.00001"/>
+      </entry>
+    </feed>\'''
+    openalex_empty = json.dumps({"results": []}).encode()
+    with patch.object(research, "_get", side_effect=[openalex_empty, empty_feed, fallback_feed]) as mocked:
+        result = research.search_papers("neural retrieval sparse documents", per_source=2)
+    assert mocked.call_count == 3
+    assert len(result["papers"]) == 1
+    assert result["papers"][0]["source"] == "arXiv"
+    assert [item["strategy"] for item in result["arxiv_search_attempts"]] == [
+        "strict_all_terms", "relaxed_any_terms"
+    ]
+    assert result["arxiv_search_attempts"][0]["result_count"] == 0
+    assert result["arxiv_search_attempts"][1]["result_count"] == 1
+
+
 def test_gap_driven_research_planning():
     primary = [{
         "title": "Sparse retrieval under domain shift",
