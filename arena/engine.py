@@ -460,7 +460,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                     "shared_verified_excerpts": report.get("shared_evidence_registry", []),
                 }
                 agent_task += (
-                    "\\n\\nMANDATORY TARGETED RECOVERY: Return one complete structured transfer_assessment "
+                    "\n\nMANDATORY TARGETED RECOVERY: Return one complete structured transfer_assessment "
                     "for EACH candidate pair. Do not merely describe a plan. If evidence is insufficient, "
                     "complete every field with explicit unknown/insufficient-evidence statements; never invent equations "
                     "or support. Candidate data: " + json.dumps(focused, ensure_ascii=False)[:6500]
