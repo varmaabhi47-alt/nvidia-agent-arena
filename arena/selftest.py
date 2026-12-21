@@ -1,7 +1,7 @@
 import json
 import os
 import tempfile
-from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_json_object
+from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_json_object, normalize_tool_request
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution
 from .research import (canonical_paper_key, deduplicate_papers, format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
 from .evidence import audit_citation_evidence
@@ -222,6 +222,17 @@ def test_json_extractor_handles_braces_inside_strings():
     assert _extract_json_object('{"message":"truncated"') is None
     assert _extract_json_object('{"message":"valid"} extra commentary') is None
     assert _extract_json_object('prefix {"message":"valid"} suffix') is None
+
+
+def test_tool_call_shape_normalization():
+    assert normalize_tool_request({"name": "web_search", "arguments": {"query": "test query"}}) == {
+        "name": "web_search", "arguments": {"query": "test query"}}
+    assert normalize_tool_request({"tool": "web_search", "input": {"query": "test query"}}) == {
+        "name": "web_search", "arguments": {"query": "test query"}}
+    assert normalize_tool_request({"function": {"name": "web_search", "arguments": "{\\"query\\": \\"test query\\"}"}}) == {
+        "name": "web_search", "arguments": {"query": "test query"}}
+    assert normalize_tool_request({"name": "", "arguments": {}}) is None
+    assert normalize_tool_request({"name": "delete_repo", "arguments": {}}) is None
 
 
 def test_agent_protocol_rejects_truncated_json():
@@ -494,6 +505,7 @@ def run_tests():
     test_multisource_and_citation_expansion()
     test_json_extractor_handles_braces_inside_strings()
     test_agent_protocol_rejects_truncated_json()
+    test_tool_call_shape_normalization()
     test_engine_inference_telemetry()
     test_ranked_abstract_passage_retrieval()
     test_report_quality_gates()
