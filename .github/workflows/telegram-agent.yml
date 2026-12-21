@@ -122,12 +122,23 @@ jobs:
 
           def send(payload):
               data = json.dumps(payload).encode()
-              req = urllib.request.Request(
-                  base + "/internal/telegram/reply", data=data, method="POST",
-                  headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
-              )
-              with urllib.request.urlopen(req, timeout=30) as response:
-                  return json.loads(response.read().decode())
+              for attempt in range(4):
+                  req = urllib.request.Request(
+                      base + "/internal/telegram/reply", data=data, method="POST",
+                      headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json",
+                               "User-Agent": "NVIDIA-Agent-Arena"}
+                  )
+                  try:
+                      with urllib.request.urlopen(req, timeout=45) as response:
+                          return json.loads(response.read().decode())
+                  except urllib.error.HTTPError as error:
+                      if error.code not in (408, 429, 500, 502, 503, 504) or attempt == 3:
+                          raise
+                  except (urllib.error.URLError, TimeoutError):
+                      if attempt == 3:
+                          raise
+                  time.sleep(0.75 * (2 ** attempt))
+              raise RuntimeError("Final Telegram delivery exhausted retries")
 
           event_sequence = 0
 
@@ -172,6 +183,8 @@ jobs:
                           "agent": event.get("agent", "agent"),
                           "to": event.get("to") or [],
                           "status": event.get("status", "ok"),
+                          "latency_seconds": event.get("latency_seconds", 0),
+                          "model": event.get("model", ""),
                           "text": event.get("text", "")
                       }
                       delivery = post_agent_event(payload)
