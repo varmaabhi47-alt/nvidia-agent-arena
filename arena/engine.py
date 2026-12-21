@@ -416,6 +416,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             "model": result.get("model", models.get(role, model)),
             "worked_task_ids": [item["id"] for item in owned],
             "requested_tools": [str(x.get("name", "unknown")) for x in tool_requests if isinstance(x, dict)],
+            "rejected_tool_calls": int(result.get("tool_call_rejections", 0) or 0),
             "quality_flags": result.get("quality_flags", []),
         })
 
