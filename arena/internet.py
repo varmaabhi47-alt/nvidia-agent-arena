@@ -83,7 +83,7 @@ def _text(value, limit=500):
 def _query(args):
     raw = args.get("query") or args.get("question") or args.get("topic") or args.get("search_terms") or ""
     query = _text(raw, 240)
-    query = re.sub(r"^[\\s\\W_]+|[\\s\\W_]+$", "", query)
+    query = re.sub(r"^[\s\W_]+|[\s\W_]+$", "", query)
     if len(query) < 3:
         raise ValueError("Search query is missing or too short; provide a topic-specific query (at least 3 characters).")
     return query
@@ -118,8 +118,8 @@ class _SearchResults(html.parser.HTMLParser):
 def web_search(args):
     query = _query(args)
     variants = [query]
-    simplified = re.sub(r"[^A-Za-z0-9\\s-]", " ", query)
-    simplified = re.sub(r"\\s+", " ", simplified).strip()
+    simplified = re.sub(r"[^A-Za-z0-9\s-]", " ", query)
+    simplified = re.sub(r"\s+", " ", simplified).strip()
     if simplified and simplified.casefold() != query.casefold():
         variants.append(simplified[:200])
     parser = _SearchResults()
