@@ -232,9 +232,17 @@ def evaluate_report(report):
     evidence_required = bool(report.get("research", {}).get("papers")) and any(
         item.get("status") == "ok" for item in agent_messages
     )
+    final_text = str(report.get("final_summary", {}).get("text", ""))
+    final_excerpt_count = sum(1 for item in evidence_audit.get("evidence_registry", [])
+                              if item.get("author") == "integration_synthesizer")
+    final_citations = bool(re.search(r"\\[R\\d+\\]", final_text))
     checks["citation_excerpt_verification"] = {
-        "passed": evidence_audit["passed"] and (not evidence_required or evidence_audit["checked_excerpts"] > 0),
+        "passed": evidence_audit["passed"] and
+                  (not evidence_required or evidence_audit["checked_excerpts"] > 0) and
+                  (not evidence_required or final_excerpt_count > 0 or not final_citations),
         "evidence_required_when_papers_available": evidence_required,
+        "final_summary_citations_present": final_citations,
+        "final_summary_verified_excerpts": final_excerpt_count,
         "checked_excerpts": evidence_audit["checked_excerpts"],
         "valid_excerpts": evidence_audit["valid_excerpts"],
         "missing_excerpts": evidence_audit["missing_excerpts"],
