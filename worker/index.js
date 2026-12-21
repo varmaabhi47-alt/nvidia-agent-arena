@@ -26,9 +26,131 @@ async function sameSecret(a, b) {
   return diff === 0;
 }
 
+
+async function telegramSend(env, chatId, text) {
+  if (!env.TELEGRAM_BOT_TOKEN) throw new Error("Telegram bot is not configured.");
+  const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, text: String(text).slice(0, 4000), disable_web_page_preview: true })
+  });
+  if (!response.ok) throw new Error("Telegram delivery failed: " + response.status);
+  return response.json();
+}
+
+async function telegramWebhook(request, env) {
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET || !env.TELEGRAM_ALLOWED_USER_IDS || !env.DB || !env.ARENA_GITHUB_TOKEN || !env.TELEGRAM_INTERNAL_SECRET) {
+    return json({ error: "Telegram integration is not fully configured." }, 503);
+  }
+  if (!await sameSecret(request.headers.get("X-Telegram-Bot-Api-Secret-Token"), env.TELEGRAM_WEBHOOK_SECRET)) {
+    return json({ error: "Unauthorized" }, 403);
+  }
+  let update;
+  try { update = await request.json(); } catch { return json({ ok: true }); }
+  const message = update && update.message;
+  if (!message || !message.chat || !message.from || typeof message.text !== "string") return json({ ok: true });
+  if (message.chat.type !== "private") return json({ ok: true });
+  const allowed = env.TELEGRAM_ALLOWED_USER_IDS.split(",").map(x => x.trim()).filter(Boolean);
+  const userId = String(message.from.id);
+  if (!allowed.includes(userId)) {
+    try { await telegramSend(env, message.chat.id, "This Arena bot is private. Your Telegram account is not on its access list."); } catch {}
+    return json({ ok: true });
+  }
+  const text = message.text.trim();
+  if (!text) return json({ ok: true });
+  if (text === "/start" || text === "/help") {
+    try {
+      await telegramSend(env, message.chat.id,
+        "NVIDIA Agent Arena is connected. Send a task to start a mission.\\n\\nUse @team for the full specialist team, or @red_team / @engineering to target specialists. Ordinary messages go to Mission Commander.\\n\\nMissions are queued one at a time. Current implementation uses a 16-call ceiling.");
+    } catch {}
+    return json({ ok: true });
+  }
+  if (text.length > 5000) {
+    try { await telegramSend(env, message.chat.id, "Please keep each mission under 5,000 characters."); } catch {}
+    return json({ ok: true });
+  }
+  if (!env.DB) return json({ error: "Cloudflare D1 binding DB is missing." }, 503);
+  const jobId = crypto.randomUUID();
+  const updateId = Number.isSafeInteger(update.update_id) ? update.update_id : null;
+  try {
+    const inserted = await env.DB.prepare(
+      "INSERT INTO telegram_jobs (job_id, update_id, chat_id, user_id, task, status, created_at) " +
+      "SELECT ?, ?, ?, ?, ?, 'queued', ? WHERE (SELECT COUNT(*) FROM telegram_jobs WHERE status IN ('queued','running')) = 0"
+    ).bind(jobId, updateId, String(message.chat.id), userId, text, Date.now()).run();
+    if (!inserted.meta || inserted.meta.changes !== 1) {
+      await telegramSend(env, message.chat.id, "Arena is busy with another mission. Please try again when its current mission finishes.");
+      return json({ ok: true });
+    }
+  } catch (error) {
+    // Telegram may redeliver an update. Treat duplicate update IDs as already accepted.
+    if (updateId !== null && /unique|constraint/i.test(String(error))) return json({ ok: true });
+    try { await telegramSend(env, message.chat.id, "I couldn't queue that mission. Please try again shortly."); } catch {}
+    return json({ ok: true });
+  }
+  try {
+    const dispatch = await fetch("https://api.github.com/repos/varmaabhi47-alt/nvidia-agent-arena/actions/workflows/telegram-agent.yml/dispatches", {
+      method: "POST",
+      headers: {
+        "Authorization": "Bearer " + env.ARENA_GITHUB_TOKEN,
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
+        "User-Agent": "NVIDIA-Agent-Arena-Telegram"
+      },
+      body: JSON.stringify({ ref: "main", inputs: { job_id: jobId } })
+    });
+    if (!dispatch.ok) throw new Error("GitHub dispatch failed: " + dispatch.status);
+    try {
+      await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendChatAction", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: message.chat.id, action: "typing" })
+      });
+    } catch {}
+  } catch {
+    await env.DB.prepare("UPDATE telegram_jobs SET status='failed' WHERE job_id=?").bind(jobId).run();
+    try { await telegramSend(env, message.chat.id, "I couldn't start the Arena runner. Check the GitHub token and workflow permissions."); } catch {}
+  }
+  return json({ ok: true });
+}
+
+async function telegramInternal(request, env, url) {
+  if (!env.TELEGRAM_INTERNAL_SECRET || !await sameSecret(request.headers.get("Authorization") || "", "Bearer " + env.TELEGRAM_INTERNAL_SECRET)) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+  if (!env.DB) return json({ error: "D1 is not configured." }, 503);
+  if (request.method === "GET" && url.pathname === "/internal/telegram/job") {
+    const jobId = url.searchParams.get("id") || "";
+    if (!/^[0-9a-f-]{36}$/i.test(jobId)) return json({ error: "Invalid job ID." }, 400);
+    const row = await env.DB.prepare("SELECT job_id, task, status FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
+    if (!row || row.status !== "queued") return json({ error: "Job not found or already claimed." }, 404);
+    await env.DB.prepare("UPDATE telegram_jobs SET status='running' WHERE job_id=? AND status='queued'").bind(jobId).run();
+    return json({ job_id: row.job_id, task: row.task });
+  }
+  if (request.method === "POST" && url.pathname === "/internal/telegram/reply") {
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON." }, 400); }
+    const jobId = String(body.job_id || "");
+    const reply = typeof body.text === "string" ? body.text : "";
+    if (!/^[0-9a-f-]{36}$/i.test(jobId) || !reply) return json({ error: "Invalid reply." }, 400);
+    const row = await env.DB.prepare("SELECT chat_id, status FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
+    if (!row || row.status !== "running") return json({ error: "Job not active." }, 404);
+    try {
+      await telegramSend(env, row.chat_id, reply);
+      await env.DB.prepare("UPDATE telegram_jobs SET status='completed', finished_at=? WHERE job_id=?").bind(Date.now(), jobId).run();
+      return json({ ok: true });
+    } catch {
+      await env.DB.prepare("UPDATE telegram_jobs SET status='failed', finished_at=? WHERE job_id=?").bind(Date.now(), jobId).run();
+      return json({ error: "Telegram delivery failed." }, 502);
+    }
+  }
+  return json({ error: "Not found" }, 404);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/telegram/webhook" && request.method === "POST") return telegramWebhook(request, env);
+    if (url.pathname.startsWith("/internal/telegram/")) return telegramInternal(request, env, url);
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ ok: true, service: "nvidia-agent-arena-fast-chat", configured: Boolean(env.NVIDIA_API_KEY && env.ARENA_ACCESS_CODE), model: env.CHAT_MODEL || DEFAULT_MODEL });
     }
