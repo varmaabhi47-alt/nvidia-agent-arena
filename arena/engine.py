@@ -162,7 +162,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         },
         "coordination": {
             "style": "flat specialist swarm with a lightweight mission commander; direct collaboration; no management loops",
-            "turn_limit": max_calls - 1,
+            "turn_limit": max_calls - 2,
             "agent_roster": list(ACTIVE_ROLES),
             "directly_addressed": [],
             "autonomy": "within this user-triggered mission only",
@@ -177,7 +177,8 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     calls_used = 0
     followup_roles = set()
 
-    # Reserve two requests for final synthesis plus one compact recovery attempt.\n    while pending and calls_used < max_calls - 2:
+    # Reserve two requests for final synthesis plus one compact recovery attempt.
+    while pending and calls_used < max_calls - 2:
         role, task_id = pending.popleft()
         queued.discard(role)
         if role in FINAL_ONLY_ROLES or turns_by_agent[role] >= 2 or (turns_by_agent[role] >= 1 and role not in followup_roles):
