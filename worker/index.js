@@ -288,8 +288,8 @@ async function telegramWebhook(request, env) {
   if (!env.DB) return json({ error: "Cloudflare D1 binding DB is missing." }, 503);
   const now = Date.now();
   await env.DB.prepare("DELETE FROM telegram_jobs WHERE created_at < ? AND status IN ('completed','failed')").bind(now - 7 * 24 * 60 * 60 * 1000).run();
-  // Recover abandoned claims after a runner crash, without disturbing a live mission.
-  await env.DB.prepare("UPDATE telegram_jobs SET status='failed', finished_at=? WHERE status='running' AND created_at < ?").bind(now, now - 60 * 60 * 1000).run();
+  // Running jobs are reclaimed only after their renewable lease expires.
+  // A stale worker is fenced by its old lease token and cannot commit progress.
   const active = await env.DB.prepare("SELECT job_id, status FROM telegram_jobs WHERE status IN ('queued','running') ORDER BY created_at ASC LIMIT 1").first();
   if (active) {
     if (active.status === "queued") {
@@ -371,11 +371,62 @@ async function telegramInternal(request, env, url) {
     return json({ ok: true, webhook: webhookUrl, description: result.description || "Webhook registered." });
   }
   if (request.method === "GET" && url.pathname === "/internal/telegram/next") {
-    const row = await env.DB.prepare("SELECT job_id, task FROM telegram_jobs WHERE status='queued' ORDER BY created_at ASC LIMIT 1").first();
+    const now = Date.now();
+    const leaseMs = 120000;
+    const owner = (request.headers.get("X-Arena-Runner") || "github-actions").slice(0, 120);
+    await env.DB.prepare("UPDATE telegram_jobs SET status='failed',finished_at=?,last_error=COALESCE(last_error,'Lease expired after maximum attempts'),lease_token=NULL,lease_expires_at=NULL WHERE status='running' AND lease_expires_at<=? AND attempt_count>=max_attempts").bind(now, now).run();
+    const token = crypto.randomUUID();
+    const row = await env.DB.prepare(
+      "UPDATE telegram_jobs SET status='running',lease_owner=?,lease_token=?,lease_expires_at=?,heartbeat_at=?,attempt_count=attempt_count+1,last_error=NULL " +
+      "WHERE job_id=(SELECT job_id FROM telegram_jobs WHERE (status='queued' OR (status='running' AND lease_expires_at<=?)) AND attempt_count<max_attempts ORDER BY created_at ASC LIMIT 1) " +
+      "AND (status='queued' OR (status='running' AND lease_expires_at<=?)) RETURNING job_id,task,checkpoint_json,checkpoint_version,attempt_count,max_attempts,lease_expires_at"
+    ).bind(owner, token, now + leaseMs, now, now, now).first();
     if (!row) return json({ job_id: null });
-    const claimed = await env.DB.prepare("UPDATE telegram_jobs SET status='running' WHERE job_id=? AND status='queued'").bind(row.job_id).run();
-    if (!claimed.meta || claimed.meta.changes !== 1) return json({ job_id: null });
-    return json({ job_id: row.job_id, task: row.task });
+    let checkpoint = null;
+    if (row.checkpoint_json) {
+      try { checkpoint = JSON.parse(row.checkpoint_json); }
+      catch { return json({ error: "Stored mission checkpoint is corrupt; job was not resumed." }, 500); }
+    }
+    return json({ job_id: row.job_id, task: row.task, lease_token: token, lease_expires_at: row.lease_expires_at,
+      checkpoint, checkpoint_version: row.checkpoint_version, attempt_count: row.attempt_count, max_attempts: row.max_attempts,
+      resumed: Boolean(checkpoint) });
+  }
+  if (request.method === "POST" && url.pathname === "/internal/telegram/heartbeat") {
+    let body; try { body = await request.json(); } catch { return json({ error: "Invalid JSON." }, 400); }
+    const jobId = String(body.job_id || ""), token = String(body.lease_token || ""), now = Date.now();
+    if (!/^[0-9a-f-]{36}$/i.test(jobId) || !/^[0-9a-f-]{36}$/i.test(token)) return json({ error: "Invalid lease receipt." }, 400);
+    const result = await env.DB.prepare("UPDATE telegram_jobs SET heartbeat_at=?,lease_expires_at=? WHERE job_id=? AND status='running' AND lease_token=? AND lease_expires_at>?")
+      .bind(now, now + 120000, jobId, token, now).run();
+    if (!result.meta || result.meta.changes !== 1) return json({ error: "Lease lost or expired.", lease_lost: true }, 409);
+    return json({ ok: true, lease_expires_at: now + 120000 });
+  }
+  if (request.method === "POST" && url.pathname === "/internal/telegram/checkpoint") {
+    let body; try { body = await request.json(); } catch { return json({ error: "Invalid JSON." }, 400); }
+    const jobId = String(body.job_id || ""), token = String(body.lease_token || "");
+    const state = body.checkpoint;
+    const stage = typeof body.stage === "string" ? body.stage.slice(0, 80) : "turn";
+    if (!/^[0-9a-f-]{36}$/i.test(jobId) || !/^[0-9a-f-]{36}$/i.test(token) || !state || typeof state !== "object" || Array.isArray(state)) return json({ error: "Invalid checkpoint." }, 400);
+    const serialized = JSON.stringify(state);
+    if (serialized.length > 350000) return json({ error: "Checkpoint exceeds 350 KB limit." }, 413);
+    const now = Date.now();
+    const updated = await env.DB.prepare("UPDATE telegram_jobs SET checkpoint_json=?,checkpoint_version=checkpoint_version+1,checkpoint_updated_at=? WHERE job_id=? AND status='running' AND lease_token=? AND lease_expires_at>? RETURNING checkpoint_version")
+      .bind(serialized, now, jobId, token, now).first();
+    if (!updated) return json({ error: "Lease lost; checkpoint rejected.", lease_lost: true }, 409);
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(serialized));
+    const stateHash = Array.from(new Uint8Array(digest)).map(x => x.toString(16).padStart(2, "0")).join("");
+    await env.DB.prepare("INSERT INTO agent_mission_checkpoint_history(job_id,checkpoint_version,stage,state_hash,created_at) VALUES(?,?,?,?,?)")
+      .bind(jobId, updated.checkpoint_version, stage, stateHash, now).run();
+    return json({ ok: true, checkpoint_version: updated.checkpoint_version });
+  }
+  if (request.method === "POST" && url.pathname === "/internal/telegram/release") {
+    let body; try { body = await request.json(); } catch { return json({ error: "Invalid JSON." }, 400); }
+    const jobId = String(body.job_id || ""), token = String(body.lease_token || "");
+    const error = typeof body.error === "string" ? body.error.slice(0, 500) : "Runner released mission for recovery.";
+    const now = Date.now();
+    const result = await env.DB.prepare("UPDATE telegram_jobs SET lease_expires_at=?,last_error=? WHERE job_id=? AND status='running' AND lease_token=? AND lease_expires_at>?")
+      .bind(now, error, jobId, token, now).run();
+    if (!result.meta || result.meta.changes !== 1) return json({ error: "Lease lost; release rejected." }, 409);
+    return json({ ok: true, reclaimable: true });
   }
   if (request.method === "GET" && url.pathname === "/internal/telegram/job") {
     const jobId = url.searchParams.get("id") || "";
@@ -389,11 +440,12 @@ async function telegramInternal(request, env, url) {
     let body;
     try { body = await request.json(); } catch { return json({ error: "Invalid JSON." }, 400); }
     const jobId = String(body.job_id || "");
+    const leaseToken = String(body.lease_token || "");
     const agent = typeof body.agent === "string" ? body.agent.slice(0, 80) : "Agent";
     const message = typeof body.text === "string" ? body.text.trim() : "";
     if (!/^[0-9a-f-]{36}$/i.test(jobId) || !message) return json({ error: "Invalid progress event." }, 400);
-    const row = await env.DB.prepare("SELECT chat_id, status FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
-    if (!row || row.status !== "running") return json({ error: "Job not active." }, 404);
+    const row = await env.DB.prepare("SELECT chat_id, status, lease_token, lease_expires_at FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
+    if (!row || row.status !== "running" || row.lease_token !== leaseToken || Number(row.lease_expires_at || 0) <= Date.now()) return json({ error: "Job lease is not owned by this runner." }, 409);
     try {
       const topic = await env.DB.prepare("SELECT thread_id FROM arena_job_topics WHERE job_id=?").bind(jobId).first();
       await deliverTelegramWithRetry(env, jobId, "progress", () =>
@@ -408,10 +460,11 @@ async function telegramInternal(request, env, url) {
     let body;
     try { body = await request.json(); } catch { return json({ error: "Invalid JSON." }, 400); }
     const jobId = String(body.job_id || "");
+    const leaseToken = String(body.lease_token || "");
     const reply = typeof body.text === "string" ? body.text : "";
     if (!/^[0-9a-f-]{36}$/i.test(jobId) || !reply) return json({ error: "Invalid reply." }, 400);
-    const row = await env.DB.prepare("SELECT chat_id, status FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
-    if (!row || row.status !== "running") return json({ error: "Job not active." }, 404);
+    const row = await env.DB.prepare("SELECT chat_id, status, lease_token, lease_expires_at FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
+    if (!row || row.status !== "running" || row.lease_token !== leaseToken || Number(row.lease_expires_at || 0) <= Date.now()) return json({ error: "Job lease is not owned by this runner." }, 409);
     try {
       const topic = await env.DB.prepare("SELECT thread_id FROM arena_job_topics WHERE job_id=?").bind(jobId).first();
       const agentJob = await env.DB.prepare("SELECT agent_slug FROM agent_job_meta WHERE job_id=?").bind(jobId).first();
@@ -426,7 +479,9 @@ async function telegramInternal(request, env, url) {
           telegramSend(env, row.chat_id, reply, topic && topic.thread_id)
         );
       }
-      await env.DB.prepare("UPDATE telegram_jobs SET status='completed', finished_at=? WHERE job_id=?").bind(Date.now(), jobId).run();
+      const completed = await env.DB.prepare("UPDATE telegram_jobs SET status='completed',finished_at=?,lease_token=NULL,lease_expires_at=NULL,lease_owner=NULL WHERE job_id=? AND status='running' AND lease_token=? AND lease_expires_at>?")
+        .bind(Date.now(), jobId, leaseToken, Date.now()).run();
+      if (!completed.meta || completed.meta.changes !== 1) return json({ error: "Lease lost before completion was committed." }, 409);
       return json({ ok: true });
     } catch (error) {
       // Keep the job running so the GitHub runner can retry the same final reply.
