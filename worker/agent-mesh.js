@@ -1,3 +1,5 @@
+const PERSONAL_CHAT_MODELS = new Set(["nvidia/nemotron-3.5-lightning-30b-a3b","nvidia/nemotron-3-nano-30b-a3b"]);
+
 const AGENT_IDS = [
   "mission_commander","chief_engineer","requirements_challenger",
   "first_principles_engineer","science_intelligence","mechanism_engineer",
@@ -116,7 +118,7 @@ async function personalAgentChat(env, slug, userId, chatId, updateId, text) {
       method:"POST",
       headers:{"Authorization":"Bearer "+env.NVIDIA_API_KEY,"Content-Type":"application/json"},
       body:JSON.stringify({
-        model:env.CHAT_MODEL||"nvidia/nemotron-3.5-lightning-30b-a3b",
+        model:PERSONAL_CHAT_MODELS.has(env.CHAT_MODEL)?env.CHAT_MODEL:"nvidia/nemotron-3.5-lightning-30b-a3b",
         messages:[{role:"system",content:system},...history],
         max_tokens:500,temperature:0.35,stream:false
       })
