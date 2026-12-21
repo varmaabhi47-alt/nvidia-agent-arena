@@ -1,38 +1,51 @@
 # NVIDIA Agent Arena
 
-A GitHub-hosted multi-agent experiment using NVIDIA-hosted NIM chat-completions models.
+A $0-first, GitHub-hosted multi-agent research team using NVIDIA-hosted NIM chat-completions models. No paid-provider fallback or automatic billing.
 
-## Run from GitHub
+## Talk to the team in GitHub
+1. Open the repository's **Issues** tab and create an issue titled something like **Research chat**.
+2. Add a comment beginning with `@arena`, for example: `@arena Investigate whether X could solve Y. Start with the strongest research leads.`
+3. The workflow reads the issue discussion, runs the research agents, and posts their conversation and coordinator summary as a reply.
+4. Continue the conversation by replying with another `@arena ...` comment. You can address an agent by name (for example, `@literature_scout`, `@red_team`, or `@team`).
+
+**Privacy:** GitHub Issues on this repository are public. Do not put private, personal, confidential, or sensitive information in an issue. The NVIDIA API key remains a GitHub Actions secret and is never posted in comments. If you need private chat, this public-issue interface is not suitable.
+
+## The research team
+There are 13 specialist roles, all independently prompted:
+- **Lead Researcher** — frames the problem and coordinates inquiry.
+- **Literature Scout** — identifies relevant research areas, paper leads, and search terms; never fabricates citations.
+- **Domain Mapper** — decomposes the problem across disciplines.
+- **Mechanism Hunter** — explores causal mechanisms and explanatory analogies.
+- **Methods Scout** — finds candidate algorithms, instruments, methods, and datasets.
+- **Cross-Field Analyst** — investigates technically plausible knowledge transfer between fields.
+- **Data Analyst** — identifies measurable variables, datasets, statistics, and limitations.
+- **Hypothesis Builder** — creates falsifiable hypotheses.
+- **Experimental Designer** — proposes controls, metrics, and minimal tests.
+- **Red-Team Researcher** — tries to break proposed explanations.
+- **Skeptic** — challenges unsupported claims and premature consensus.
+- **Evidence Verifier** — separates evidence from inference.
+- **Research Synthesizer** — connects useful contributions while preserving disagreement.
+
+The agents share a transcript. They choose whom to address, can speak again when routed a message, and can stop when they have nothing useful to add. This is a sequence of model API calls, not continuously thinking minds. The agents do not currently browse the web or independently retrieve papers; Literature Scout produces leads and search strategies, not verified bibliographies.
+
+## Run manually
 1. Store your NVIDIA key as the repository secret `NVIDIA_API_KEY`.
 2. Open **Actions → NVIDIA Agent Arena → Run workflow**.
-3. Enter the task and choose a call budget. **12 calls** is the default; 16 allows a longer conversation.
-4. Open the run logs to watch each agent message, or download **nvidia-agent-arena-transcript** for the complete JSON record.
-
-## How the conversation works
-There are no prescribed rounds and no requirement that every agent speaks in every round.
-
-- A single opening agent starts the shared conversation.
-- Each agent reads the transcript and chooses what to say and who should receive it.
-- Agents can address one peer, several peers, or the whole team; they can question, challenge, agree, add evidence requests, or stop.
-- The coordinator routes messages to their recipients. An agent may speak again whenever it is addressed. The hard total-call ceiling prevents an endless conversation; there is no artificial per-agent turn quota.
-- The conversation ends when no agent has requested another response or the call budget is reached.
-- A coordinator then summarizes supported points, disagreements and unresolved questions. It does not impose consensus.
-
-This is an event-driven conversation simulation built from separate model API calls, not continuously running minds. The same automatically selected NVIDIA model is used for all roles; the role prompts differ.
+3. Enter a research task and choose a call budget.
+4. Download the `nvidia-agent-arena-transcript` artifact for the complete JSON record.
 
 ## Call limits
-- **50 calls (default):** up to 49 agent messages plus coordinator summary.
-- **100 / 200 / 500 calls:** progressively larger hard ceilings for extended experiments.
+- **50 calls (default):** at most 49 agent messages plus coordinator summary.
+- **100 / 200 / 500 calls:** larger hard ceilings.
 - **16 / 12 / 10 / 6 calls:** compact runs.
-- The configured number is a ceiling, not a target: the conversation ends early when no agent requests another response. A coordinator summary uses one call when budget remains.
-- Token limit applies per call. NVIDIA-hosted endpoint quotas and rate limits vary by model and account; these settings do not increase NVIDIA’s quota or guarantee that a run can consume the full ceiling.
+- The configured number is a ceiling, not a target. The discussion can stop earlier. NVIDIA quotas and rate limits vary by model and account; this does not increase NVIDIA's quota or guarantee full use of the ceiling.
 
 ## Safety and limitations
-- No paid-provider fallback, automatic billing, purchases, or background agent loop. The 500-call option is a hard application ceiling, not a promise of unlimited/free NVIDIA capacity; NVIDIA may reject requests when account or model limits are reached.
-- Agents do not browse the web or execute arbitrary tools.
-- The transcript records actual model responses and routing decisions.
-- The coordinator is not a truth oracle; treat outputs as hypotheses requiring verification.
-- Reports are retained as GitHub Actions artifacts for 7 days.
+- No paid-provider fallback, automatic billing, purchases, or background agent loop.
+- 500 is a hard application ceiling, not a promise of unlimited/free NVIDIA capacity.
+- Agents must not invent papers, citations, datasets, experiments, or results.
+- Treat outputs as research hypotheses and leads, not validated discoveries.
+- Reports are retained as Actions artifacts for 7 days.
 - Never print, commit, or share the API key.
 
 ## Local use
