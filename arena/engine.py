@@ -418,7 +418,14 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             "requested_tools": [str(x.get("name", "unknown")) for x in tool_requests if isinstance(x, dict)],
             "rejected_tool_calls": int(result.get("tool_call_rejections", 0) or 0),
             "quality_flags": result.get("quality_flags", []),
+            "validation_errors": result.get("contract_errors", []),
         })
+
+        # One bounded, separately budget-counted retry for malformed structured output.
+        if status == "error" and result.get("protocol_valid") is False and turns_by_agent[role] < 2 and role not in queued:
+            pending.append((role, task_id))
+            queued.add(role)
+            followup_roles.add(role)
 
         # Stream each real agent contribution to the runner's stdout. The Telegram
         # workflow forwards these events to the originating mission topic.
