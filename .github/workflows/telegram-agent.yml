@@ -162,6 +162,7 @@ jobs:
                   if final.get("status") != "ok" or not summary:
                       detail = str(final.get("error") or "Coordinator returned an empty synthesis.")[:900]
                       answer = "The research agents ran, but the final synthesis failed: " + detail + "\n\nCheck the linked GitHub Actions run for full diagnostics."
+                  else:
                   papers = report.get("research", {}).get("papers", [])[:4]
                   refs = "\n\nResearch leads:\n" + "\n".join(
                       "[R%d] %s — %s" % (i + 1, p.get("title", "Untitled"), p.get("url", ""))
