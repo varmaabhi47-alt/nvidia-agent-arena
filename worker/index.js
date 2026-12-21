@@ -326,6 +326,9 @@ async function telegramWebhook(request, env) {
   await env.DB.prepare("INSERT OR REPLACE INTO arena_job_topics(job_id,thread_id) VALUES(?,?)").bind(jobId, threadId).run();
   // Trigger the full GitHub Actions runner immediately and report actionable failures.
   const trigger = await triggerTelegramRunner(env);
+  await env.DB.prepare("UPDATE telegram_jobs SET dispatch_requested_at=?,last_error=? WHERE job_id=?")
+    .bind(trigger.ok ? Date.now() : Date.now() - 4 * 60 * 1000,
+          trigger.ok ? null : JSON.stringify(trigger).slice(0, 400), jobId).run();
   try {
     await telegramSend(env, message.chat.id, trigger.ok
       ? "Mission accepted. I've triggered the full Arena runner now."
