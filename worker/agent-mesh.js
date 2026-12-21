@@ -163,9 +163,17 @@ export async function handleAgentWebhook(request,env,slug,ctx) {
     return json({ok:true});
   }
   if(/^\/status(?:@\w+)?$/i.test(text)) {
-    const rows=await env.DB.prepare("SELECT agent_id,status FROM agent_presence").all();
-    const current=new Map((rows.results||[]).map(row=>[row.agent_id,row.status]));
-    const lines=AGENT_IDS.map(id=>id.replace(/_/g," ")+": "+(current.get(id)||"offline"));
+    const rows=await env.DB.prepare("SELECT agent_id,status,updated_at FROM agent_presence").all();
+    const current=new Map((rows.results||[]).map(row=>[row.agent_id,row]));
+    const now=Date.now();
+    const lines=AGENT_IDS.map(id=>{
+      const row=current.get(id);
+      if(!row) return id.replace(/_/g," ")+": offline";
+      const age=Math.max(0,now-Number(row.updated_at||0));
+      const stale=age>15*60*1000;
+      const label=stale && row.status!=="offline" ? "stale (last "+Math.round(age/60000)+"m ago)" : row.status;
+      return id.replace(/_/g," ")+": "+label;
+    });
     try{await api(config.token,"sendMessage",{chat_id:chatId,text:"Arena agent presence\n\n"+lines.join("\n")})}catch{}
     return json({ok:true,status:true});
   }
@@ -301,9 +309,13 @@ export async function handleAgentInternal(request,env,url) {
     const job=await env.DB.prepare("SELECT chat_id,status FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
     if(!job||job.status!=="running") return json({error:"Job not active"},404);
     const now=Date.now();
+    const latencyMs=Number.isFinite(Number(body.latency_seconds))?Math.max(0,Math.min(3600000,Math.round(Number(body.latency_seconds)*1000))):0;
+    const model=typeof body.model==="string"?body.model.slice(0,120):null;
     const recorded=await env.DB.prepare("INSERT OR IGNORE INTO agent_messages(message_id,job_id,event_id,from_agent,to_agent,message_type,content,created_at,delivery_status) VALUES(?,?,?, ?,NULL,'agent_contribution',?,?,?)")
       .bind(crypto.randomUUID(),jobId,eventId,from,content,now,agentStatus==="error"?"agent_error":"stored").run();
     if(!recorded.meta || recorded.meta.changes!==1) return json({ok:true,duplicate:true,event_id:eventId});
+    await env.DB.prepare("INSERT INTO agent_runtime_metrics(agent_id,events_total,errors_total,latency_ms_total,last_model,last_event_at) VALUES(?,1,?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET events_total=events_total+1,errors_total=errors_total+excluded.errors_total,latency_ms_total=latency_ms_total+excluded.latency_ms_total,last_model=COALESCE(excluded.last_model,last_model),last_event_at=excluded.last_event_at")
+      .bind(from,agentStatus==="error"?1:0,latencyMs,model,now).run();
     for(const recipient of recipients) {
       await env.DB.prepare("INSERT INTO agent_messages(message_id,job_id,from_agent,to_agent,message_type,content,created_at,delivery_status) VALUES(?,?,?,?,'agent_direct_message',?,?,'stored')")
         .bind(crypto.randomUUID(),jobId,from,recipient,content,now).run();
@@ -330,8 +342,13 @@ export async function handleAgentInternal(request,env,url) {
     return json({agent,job_id:jobId,messages:rows.results||[]});
   }
   if(request.method==="GET" && url.pathname==="/internal/agents/status") {
-    const rows=await env.DB.prepare("SELECT agent_id,status,updated_at FROM agent_presence ORDER BY agent_id").all();
-    return json({agents:rows.results||[]});
+    const rows=await env.DB.prepare("SELECT p.agent_id,p.status,p.updated_at,COALESCE(m.events_total,0) AS events_total,COALESCE(m.errors_total,0) AS errors_total,COALESCE(m.latency_ms_total,0) AS latency_ms_total,m.last_model,m.last_event_at FROM agent_presence p LEFT JOIN agent_runtime_metrics m ON m.agent_id=p.agent_id ORDER BY p.agent_id").all();
+    const now=Date.now();
+    return json({agents:(rows.results||[]).map(row=>({...row,stale:now-Number(row.updated_at||0)>15*60*1000}))});
+  }
+  if(request.method==="GET" && url.pathname==="/internal/agents/metrics") {
+    const rows=await env.DB.prepare("SELECT agent_id,events_total,errors_total,latency_ms_total,last_model,last_event_at FROM agent_runtime_metrics ORDER BY agent_id").all();
+    return json({agents:rows.results||[],source:"D1 event ledger",semantic_quality_scoring:false});
   }
   return json({error:"Not found"},404);
 }
