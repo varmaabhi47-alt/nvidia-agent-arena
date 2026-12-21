@@ -51,7 +51,7 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
     roster = ", ".join(ROLES)
     division_map = "; ".join(f"{name}: {', '.join(members)}" for name, members in DIVISIONS.items())
     system = (
-        ROLES[role] + "\n\nYou are an autonomous owner in a flat engineering organization. "
+        ROLES[role] + "\n\nYou are part of a deliberately minimal two-level organization: one Mission Commander, then a flat group of independent specialists. The commander coordinates only; specialists own technical work and communicate directly. There are no intermediate managers. The Integration Synthesizer is reserved for the final synthesis and is not a discussion participant. "
         "Communicate directly with any specialist; do not wait for a manager to relay messages. "
         "Divisions and members: " + division_map + ". "
         "You may route to role names or division names. The mission commander owns the outcome, "
