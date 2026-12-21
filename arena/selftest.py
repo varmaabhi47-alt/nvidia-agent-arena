@@ -623,7 +623,9 @@ def test_failed_specialist_recovery_is_targeted_and_budgeted():
     source = open("arena/engine.py", encoding="utf-8").read()
     assert 'if status == "error" and result.get("protocol_valid") is False' in source
     assert 'pending.append((role, task_id))' in source
-    assert 'max_repair_attempts=min(1, max(0, (max_calls - 2) - calls_used - 1))' in source
+    assert 'max_repair_attempts=min(1, max(0, (max_calls - budget_plan["synthesis_reserve"]) - calls_used - 1))' in source
+    assert 'transfer-assessment-recovery' in source
+    assert 'specialist_recovery_reserve' in source
     assert '"transport_attempts": attempts' in source
 
 def run_tests():
@@ -682,7 +684,7 @@ def run_tests():
     assert call_budget_plan(20)["hard_limit"] == 20
     try:
         execute(None, "Reject an over-budget run", {}, max_calls=50, max_tokens=500)
-        raise AssertionError("mission budgets above 16 must be rejected")
+        raise AssertionError("mission budgets above 20 must be rejected")
     except ValueError:
         pass
     assert "owned_tasks" in inspect.signature(run_agent_turn).parameters
@@ -763,7 +765,7 @@ def run_tests():
     print("PASS: duplicate, malformed and oversized task proposals are filtered")
     print("PASS: assigned work packages are passed to specialist agents")
     print("PASS: no mandatory rounds or per-agent turn quota")
-    print("PASS: 12-call default, hard 16-call ceiling and bounded per-request token output")
+    print("PASS: 16-call default, hard 20-call ceiling and bounded per-request token output")
     print("PASS: bounded public-paper retrieval module and source-context formatting")
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
@@ -775,7 +777,7 @@ def run_tests():
     print("PASS: cross-field transfer assessments require mechanisms, assumptions, falsifiable tests and source references")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: PydanticAI v2 adapter one-run, zero-retry and NVIDIA reasoning-budget contract")
-    print("PASS: hard 16-call ceiling, 12-call default, bounded synthesis tokens and exact request accounting")
+    print("PASS: adaptive 16-call default, hard 20-call ceiling, chunked synthesis and exact request accounting")
     print("PASS: invalid agent protocol and near-duplicate contributions cannot count as successful work")
     print("PASS: independent verification and red-team reviewers are scheduled within the call budget")
     print("PASS: scientific sanity gates flag unsupported quantum baselines and photon-source claims")
