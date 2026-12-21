@@ -418,7 +418,7 @@ def run_tests():
     assert accepted[0]["owner"] == "test_engineer" and accepted[0]["priority"] == "high"
     assert len(legacy) == 1 and legacy[0]["owner"] == "red_team" and legacy[0]["priority"] == "normal"
     assert normalize_task_proposals([proposals[0]], "mission_commander", accepted) == []
-    assert "default=700" in open("arena/cli.py", encoding="utf-8").read()
+    assert "default=500" in open("arena/cli.py", encoding="utf-8").read()
     safe_diff = """diff --git a/arena/example.py b/arena/example.py
 --- a/arena/example.py
 +++ b/arena/example.py
@@ -451,7 +451,7 @@ def run_tests():
     print("PASS: duplicate, malformed and oversized task proposals are filtered")
     print("PASS: assigned work packages are passed to specialist agents")
     print("PASS: no mandatory rounds or per-agent turn quota")
-    print("PASS: safe 16-call default and selectable extended 50/100/200/500 ceilings")
+    print("PASS: 12-call default, hard 16-call ceiling and bounded per-request token output")
     print("PASS: bounded public-paper retrieval module and source-context formatting")
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
