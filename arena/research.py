@@ -258,6 +258,94 @@ def format_gap_research_context(gaps, links):
     return "\n".join(lines)
 
 
+
+_FIELD_TERMS = {
+    "biomedical": {"clinical", "patient", "disease", "cancer", "tumor", "protein", "gene", "cell", "medical", "diagnosis", "therapy", "drug", "biological", "biomedical", "pathology"},
+    "computer_science": {"algorithm", "machine", "learning", "neural", "network", "software", "computer", "language", "retrieval", "vision", "model", "dataset", "transformer", "artificial", "intelligence"},
+    "engineering_robotics": {"robot", "robotics", "control", "sensor", "mechanical", "manufacturing", "optimization", "industrial", "autonomous", "trajectory", "actuator", "engineering"},
+    "materials_chemistry": {"material", "materials", "chemical", "chemistry", "molecule", "catalyst", "polymer", "alloy", "nanoparticle", "synthesis", "electrochemical"},
+    "physics": {"quantum", "particle", "plasma", "optical", "photon", "magnetic", "gravitational", "physical", "physics", "spectroscopy"},
+    "climate_environment": {"climate", "environmental", "ecosystem", "pollution", "atmosphere", "weather", "biodiversity", "carbon", "ecological", "hydrology"},
+    "social_economics": {"economic", "economics", "social", "behavior", "behaviour", "education", "policy", "market", "finance", "organization", "society"},
+    "mathematics_statistics": {"mathematical", "theorem", "proof", "statistical", "statistics", "probability", "optimization", "equation", "numerical", "inference"},
+}
+
+
+def infer_research_field(paper):
+    """Infer a coarse field only when title/abstract keyword evidence is decisive."""
+    terms = set(_tokens(str(paper.get("title", "")) + " " + str(paper.get("abstract", "")))
+    scores = {
+        field: len(terms & keywords)
+        for field, keywords in _FIELD_TERMS.items()
+    }
+    ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+    if not ranked or ranked[0][1] < 2:
+        return {"field": "unknown", "confidence": "insufficient_keyword_evidence", "scores": scores}
+    if len(ranked) > 1 and ranked[0][1] - ranked[1][1] < 1:
+        return {"field": "unknown", "confidence": "ambiguous_keyword_evidence", "scores": scores}
+    return {"field": ranked[0][0], "confidence": "heuristic_keyword_label", "scores": scores}
+
+
+def discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k=5):
+    """Find lexical gap/method matches only when coarse source and candidate fields differ."""
+    output = []
+    for gap in (gaps or [])[:3]:
+        try:
+            source_index = int(str(gap.get("source_reference", "")).lstrip("R")) - 1
+            source_paper = (primary_papers or [])[source_index]
+        except (ValueError, IndexError, TypeError):
+            continue
+        source_field = infer_research_field(source_paper)
+        if source_field["field"] == "unknown":
+            continue
+        ranked = rank_gap_method_candidates(gap, followup_papers, top_k=max(top_k, 1))
+        for item in ranked:
+            paper_index = item["paper_index"] - 1
+            if paper_index < 0 or paper_index >= len(followup_papers):
+                continue
+            candidate = followup_papers[paper_index]
+            candidate_field = infer_research_field(candidate)
+            if candidate_field["field"] == "unknown" or candidate_field["field"] == source_field["field"]:
+                continue
+            output.append({
+                "gap_id": gap.get("gap_id"),
+                "source_reference": gap.get("source_reference"),
+                "source_field": source_field["field"],
+                "method_reference": candidate.get("reference") or f"F{item['paper_index']}",
+                "method_title": _clean(candidate.get("title"), 220),
+                "method_field": candidate_field["field"],
+                "field_inference": "heuristic_keyword_label",
+                "score": item["score"],
+                "matched_terms": item["matched_terms"],
+                "status": "hypothesis_to_investigate",
+                "validation_required": [
+                    "verify the source limitation in full text",
+                    "explain the transferable mechanism rather than surface similarity",
+                    "check target-domain assumptions and boundary conditions",
+                    "compare against prior work and test failure modes",
+                ],
+            })
+    output.sort(key=lambda item: (-item["score"], item["gap_id"], item["method_reference"]))
+    return output[:max(1, min(int(top_k), 20))]
+
+
+def format_cross_field_context(candidates):
+    if not candidates:
+        return "No defensible cross-field candidates were identified by the current coarse field and lexical filters."
+    lines = [
+        "## Cross-field transfer hypotheses",
+        "These are triage hypotheses, not discoveries. Field labels are keyword heuristics; lexical overlap does not establish a transferable mechanism.",
+    ]
+    for item in candidates:
+        lines.append(
+            f"- {item['gap_id']}: [{item['method_reference']}] {item['method_title']} "
+            f"({item['method_field']}) may offer a method relevant to [{item['source_reference']}] "
+            f"({item['source_field']}); score={item['score']}; matched={', '.join(item['matched_terms'])}."
+        )
+        lines.append("  Required review: " + "; ".join(item["validation_required"]) + ".")
+    return "\\n".join(lines)
+
+
 def format_research_context(result):
     papers = result.get("papers", [])
     if not papers:
