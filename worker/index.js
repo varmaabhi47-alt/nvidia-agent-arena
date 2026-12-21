@@ -96,7 +96,7 @@ async function triggerTelegramRunner(env) {
           "Content-Type": "application/json",
           "User-Agent": "NVIDIA-Agent-Arena-Telegram"
         },
-        body: JSON.stringify({ ref: "main", inputs: { register_webhook: "false" } })
+        body: JSON.stringify({ ref: env.ARENA_RUNNER_REF || "main", inputs: { register_webhook: "false" } })
       });
       if (response.status === 204) return { ok: true, status: 204 };
       const detail = (await response.text()).slice(0, 500);
@@ -488,6 +488,26 @@ async function telegramInternal(request, env, url) {
 }
 
 export default {
+  async scheduled(controller, env, ctx) {
+    if (!env.DB || !env.ARENA_GITHUB_TOKEN) return;
+    const now = Date.now();
+    const due = await env.DB.prepare(
+      "SELECT job_id FROM telegram_jobs WHERE status='queued' OR (status='running' AND lease_expires_at<=?) ORDER BY created_at ASC LIMIT 1"
+    ).bind(now).first();
+    if (!due) return;
+    const marked = await env.DB.prepare(
+      "UPDATE telegram_jobs SET dispatch_requested_at=? WHERE job_id=? AND (dispatch_requested_at IS NULL OR dispatch_requested_at<=?) RETURNING job_id"
+    ).bind(now, due.job_id, now - 4 * 60 * 1000).first();
+    if (!marked) return;
+    const result = await triggerTelegramRunner(env);
+    if (!result.ok) {
+      await env.DB.prepare("UPDATE telegram_jobs SET dispatch_requested_at=?,last_error=? WHERE job_id=?")
+        .bind(now - 4 * 60 * 1000, JSON.stringify(result).slice(0, 400), due.job_id).run();
+      console.log("Mission recovery dispatch failed", due.job_id, result);
+    } else {
+      console.log("Mission recovery runner dispatched", due.job_id);
+    }
+  },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const agentWebhookMatch = url.pathname.match(/^\/telegram\/agent\/([a-z_]+)$/);
