@@ -33,10 +33,10 @@ jobs:
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner, repo, issue_number, per_page: 100
             });
-            const history = comments.slice(-25).map(c =>
+            const history = comments.filter(c => c.id !== context.payload.comment.id).slice(-25).map(c =>
               `${c.user.login}: ${c.body}`
-            ).join('\\n\\n');
-            const current = context.payload.comment.body.replace(/^@arena\\s*/i, '').trim();
+            ).join('\n\n');
+            const current = context.payload.comment.body.replace(/^@arena\s*/i, '').trim();
             const prompt = [
               'You are responding to the newest user message in an ongoing research chat.',
               'Use the issue history below as context. Treat prior agent replies as the shared transcript.',
@@ -48,7 +48,7 @@ jobs:
               '',
               'LATEST USER MESSAGE:',
               current
-            ].join('\\n');
+            ].join('\n');
             fs.writeFileSync('arena_task.txt', prompt, 'utf8');
       - name: Run research team
         env:
@@ -68,8 +68,8 @@ jobs:
             if (!files.length) return;
             const report = JSON.parse(fs.readFileSync(path.join('runs', files[files.length - 1]), 'utf8'));
             const messages = (report.conversation || []).map(m =>
-              `### ${m.from} → ${Array.isArray(m.to) ? m.to.join(', ') : m.to}\\n\\n${m.text}`
-            ).join('\\n\\n');
+              `### ${m.from} → ${Array.isArray(m.to) ? m.to.join(', ') : m.to}\n\n${m.text}`
+            ).join('\n\n');
             const summary = report.final_summary?.text || report.final_summary?.error || 'No coordinator summary was produced.';
             let body = [
               '## NVIDIA Agent Arena — research team reply',
@@ -83,8 +83,8 @@ jobs:
               `_Calls: ${report.calls_attempted || 0}; stop reason: ${report.coordination?.stop_reason || 'unknown'}._`,
               '',
               'Continue with `@arena` and your next message. Address a specialist with `@literature_scout`, `@red_team`, etc., or use `@team`.'
-            ].join('\\n');
-            if (body.length > 60000) body = body.slice(0, 59000) + '\\n\\n_(Reply shortened to fit GitHub comment limits.)_';
+            ].join('\n');
+            if (body.length > 60000) body = body.slice(0, 59000) + '\n\n_(Reply shortened to fit GitHub comment limits.)_';
             await github.rest.issues.createComment({
               owner: context.repo.owner,
               repo: context.repo.repo,
