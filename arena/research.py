@@ -167,7 +167,7 @@ def extract_research_gaps(papers, max_gaps=3):
     gaps, seen = [], set()
     for paper_index, paper in enumerate(papers or [], 1):
         abstract = _clean(paper.get("abstract", ""), 1800)
-        for sentence in re.split(r"(?<=[.!?])\\s+", abstract):
+        for sentence in re.split(r"(?<=[.!?])\s+", abstract):
             lowered = sentence.lower()
             if not any(marker in lowered for marker in _GAP_MARKERS):
                 continue
@@ -255,7 +255,7 @@ def format_gap_research_context(gaps, links):
             ))
         else:
             lines.append("  Candidate method papers: none ranked above zero token overlap.")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def format_research_context(result):
