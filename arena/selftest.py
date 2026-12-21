@@ -59,7 +59,7 @@ def test_pydantic_client_single_budgeted_call():
             return SimpleNamespace(
                 output="adapter works",
                 response=SimpleNamespace(finish_reason="stop"),
-                usage=lambda: SimpleNamespace(request_tokens=7, response_tokens=3),
+                usage=SimpleNamespace(request_tokens=7, response_tokens=3),
             )
 
     with patch.object(openai, "AsyncOpenAI", FakeAsyncOpenAI):
