@@ -94,6 +94,11 @@ export async function handleAgentWebhook(request,env,slug) {
     try{await api(config.token,"sendMessage",{chat_id:chatId,text:"Please keep each message under 5,000 characters."})}catch{}
     return json({ok:true});
   }
+  const updateId=Number.isSafeInteger(update.update_id)?String(update.update_id):"";
+  if(updateId) {
+    const duplicate=await env.DB.prepare("SELECT job_id FROM agent_job_meta WHERE agent_slug=? AND telegram_update_id=?").bind(slug,updateId).first();
+    if(duplicate) return json({ok:true,duplicate:true,job_id:duplicate.job_id});
+  }
   const now=Date.now();
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS telegram_jobs (job_id TEXT PRIMARY KEY, update_id INTEGER UNIQUE, chat_id TEXT NOT NULL, user_id TEXT NOT NULL, task TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('queued','running','completed','failed')), created_at INTEGER NOT NULL, finished_at INTEGER)").run();
   const active=await env.DB.prepare("SELECT job_id,status FROM telegram_jobs WHERE status IN ('queued','running') ORDER BY created_at LIMIT 1").first();
@@ -105,14 +110,15 @@ export async function handleAgentWebhook(request,env,slug) {
   try {
     await env.DB.prepare("INSERT INTO telegram_jobs(job_id,update_id,chat_id,user_id,task,status,created_at) VALUES(?,NULL,?,?,?,'queued',?)")
       .bind(jobId,chatId,userId,"@"+slug+" "+text,now).run();
-    await env.DB.prepare("INSERT INTO agent_job_meta(job_id,agent_slug,chat_id,created_at) VALUES(?,?,?,?)")
-      .bind(jobId,slug,chatId,now).run();
+    await env.DB.prepare("INSERT INTO agent_job_meta(job_id,agent_slug,chat_id,created_at,telegram_update_id) VALUES(?,?,?,?,?)")
+      .bind(jobId,slug,chatId,now,updateId||null).run();
     await env.DB.prepare("INSERT INTO agent_messages(message_id,job_id,from_agent,to_agent,message_type,content,created_at,delivery_status) VALUES(?,?, 'user', ?, 'user_message', ?, ?, 'accepted')")
       .bind(crypto.randomUUID(),jobId,slug,text,now).run();
   } catch(error) {
     try{await api(config.token,"sendMessage",{chat_id:chatId,text:"I couldn't save this message. Please retry."})}catch{}
     return json({ok:false,error:"queue_failed"},503);
   }
+  await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'busy',?)").bind(slug,now).run();
   const started=await dispatch(env);
   try{await api(config.token,"sendMessage",{chat_id:chatId,text:started.ok?"Message received. I'm joining the Arena mission now.":"Message saved, but GitHub Actions could not start the runner. Check the Arena runner token and workflow permissions."})}catch{}
   return json({ok:true,job_id:jobId,dispatched:started.ok});
