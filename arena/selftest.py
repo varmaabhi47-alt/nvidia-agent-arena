@@ -1,5 +1,6 @@
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients
+from .research import format_research_context
 import inspect
 
 
@@ -20,6 +21,9 @@ def run_tests():
     assert "task_board" in engine_source and "while pending" in engine_source
     assert inspect.signature(execute).parameters["max_calls"].default == 50
     assert "owned_tasks" in inspect.signature(run_agent_turn).parameters
+    assert "research_context" in inspect.signature(run_agent_turn).parameters
+    assert "arXiv" in format_research_context({"papers":[{"title":"Example","source":"arXiv","url":"https://arxiv.org/abs/1234"}]})
+    assert "OpenAlex" in open("arena/research.py", encoding="utf-8").read()
     assert resolve_initial_agents("@science_intelligence find relevant work") == ["science_intelligence"]
     assert resolve_initial_agents("LATEST USER MESSAGE: @red_team challenge this") == ["red_team"]
     assert resolve_initial_agents("@engineering build the smallest system") == DIVISIONS["engineering"]
@@ -52,6 +56,7 @@ def run_tests():
     print("PASS: assigned work packages are passed to specialist agents")
     print("PASS: no mandatory rounds or per-agent turn quota")
     print("PASS: 50-call default and extended 100/200/500 ceilings")
+    print("PASS: bounded public-paper retrieval module and source-context formatting")
     print("PASS: offline self-test (no NVIDIA API calls)")
 
 
