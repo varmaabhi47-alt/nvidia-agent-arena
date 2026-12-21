@@ -1,6 +1,7 @@
 import argparse
 import sys
 from .config import load_config
+from .agents import ROLES
 
 def choose_model(client):
     models = list(client.client.models.list().data)
@@ -44,14 +45,14 @@ def main():
 
     if args.auto_model:
         selected = choose_model(client)
-        cfg.models = {role: selected for role in ("researcher", "solver", "skeptic", "verifier", "judge")}
+        cfg.models = {role: selected for role in (*ROLES, "judge")}
         print("Automatically selected available model:", selected)
-    elif not all(cfg.models.values()):
-        sys.exit("Set all five AGENT_MODEL_* values or use --auto-model.")
+    elif not all(cfg.models.get(role) for role in ROLES) or not cfg.models.get("judge"):
+        sys.exit("Set all AGENT_MODEL_* values or use --auto-model.")
 
     from .engine import execute
     report = execute(client, args.task, cfg.models, args.max_calls, args.max_tokens)
-    print("\n=== LIVE AGENT CONVERSATION ===\n")
+    print("\n=== LIVE RESEARCH TEAM CONVERSATION ===\n")
     for message in report["conversation"]:
         print(f"\n--- MESSAGE {message['sequence']} | {message['from'].upper()} -> {message['to']} [{message['status']}] ---\n")
         print(message["text"])
