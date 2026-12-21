@@ -106,7 +106,6 @@ def test_full_arena_engine_integration_and_failure_isolation():
                 "attempts": [{"attempt": 1}]
             }
 
-    import json
     fake = FakeTransport()
     models = {role: "fake-model" for role in (*ROLES, "judge")}
     original_cwd = os.getcwd()
