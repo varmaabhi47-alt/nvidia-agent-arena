@@ -240,6 +240,12 @@ def test_tool_call_shape_normalization():
     assert normalize_tool_request({"tool_call": {"function": {
         "name": "web_search", "arguments": {"query": "test query"}}}}) == {
         "name": "web_search", "arguments": {"query": "test query"}}
+    assert normalize_tool_request({"function_call": {
+        "name": "web_search", "arguments": {"query": "test query"}}}) == {
+        "name": "web_search", "arguments": {"query": "test query"}}
+    assert normalize_tool_request({"tool": {"name": "web_search", "args": {
+        "query": "test query"}}}) == {
+        "name": "web_search", "arguments": {"query": "test query"}}
     assert normalize_tool_request({"name": "", "arguments": {}}) is None
     assert normalize_tool_request({"name": "delete_repo", "arguments": {}}) is None
 
