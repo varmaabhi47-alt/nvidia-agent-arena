@@ -110,10 +110,10 @@ async function triggerTelegramRunner(env) {
 
 function isResearchMission(text) {
   const t = String(text || "").trim();
-  if (/^@(team|mission_commander|chief_engineer|requirements_challenger|first_principles_engineer|science_intelligence|mechanism_engineer|systems_architect|solution_designer|process_engineer|test_engineer|verification_engineer|red_team|integration_synthesizer|mission_control|first_principles|engineering|operations|test_reliability|adversarial)\\b/i.test(t)) return true;
-  return /\\b(research|investigate|deep dive|literature review|systematic review|build|create|design|implement|debug|fix|develop|architect|experiment|benchmark|audit|analy[sz]e|compare|evaluate|discover|solve|find sources|scan|scrape|deploy|refactor|write code|make an agent|make a system)\\b/i.test(t)
+  if (/^@(team|mission_commander|chief_engineer|requirements_challenger|first_principles_engineer|science_intelligence|mechanism_engineer|systems_architect|solution_designer|process_engineer|test_engineer|verification_engineer|red_team|integration_synthesizer|mission_control|first_principles|engineering|operations|test_reliability|adversarial)\b/i.test(t)) return true;
+  return /\b(research|investigate|deep dive|literature review|systematic review|build|create|design|implement|debug|fix|develop|architect|experiment|benchmark|audit|analy[sz]e|compare|evaluate|discover|solve|find sources|scan|scrape|deploy|refactor|write code|make an agent|make a system)\b/i.test(t)
     || t.length > 650
-    || /\\b(step[- ]by[- ]step plan|full project|complete project|end[- ]to[- ]end)\\b/i.test(t);
+    || /\b(step[- ]by[- ]step plan|full project|complete project|end[- ]to[- ]end)\b/i.test(t);
 }
 
 async function telegramFastReply(env, chatId, userText, threadId = null) {
@@ -272,7 +272,7 @@ async function telegramWebhook(request, env) {
       return json({ ok: true, unknown_topic: true });
     }
     topicSlug = topic.slug;
-    if (topicSlug === "fast_chat" && !/^@team\\b/i.test(text)) {
+    if (topicSlug === "fast_chat" && !/^@team\b/i.test(text)) {
       try { await telegramFastReply(env, message.chat.id, text, threadId); } catch { try { await telegramSend(env, message.chat.id, "Fast chat failed. Please retry, or prefix a substantial task with @team.", threadId); } catch {} }
       return json({ ok: true, mode: "fast_chat" });
     }
