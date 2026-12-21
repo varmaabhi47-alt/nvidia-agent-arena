@@ -76,3 +76,51 @@ def validate_agent_message(value, role=None):
             {"field": ".".join(str(part) for part in item["loc"]), "error": str(item["msg"])[:180]}
             for item in errors[:12]
         ]
+
+
+ASSESSMENT_REQUIRED_FIELDS = (
+    "mechanism", "assumptions", "variables", "governing_equations", "derivation_steps",
+    "dimensional_consistency", "boundary_conditions", "target_domain_constraints",
+    "predicted_effect", "falsification_test", "failure_criteria", "prior_art_status",
+    "evidence_refs", "confidence",
+)
+
+def merge_assessment_contributions(conversation):
+    """Deterministically combine role-scoped contributions by candidate identity."""
+    merged = {}
+    for message in conversation:
+        role = message.get("from")
+        if role not in ROLE_ASSESSMENT_MODELS:
+            continue
+        for contribution in message.get("transfer_assessments", []):
+            if not isinstance(contribution, dict):
+                continue
+            key = (contribution.get("gap_id"), contribution.get("method_reference"))
+            if not all(key):
+                continue
+            item = merged.setdefault(key, {"gap_id": key[0], "method_reference": key[1], "contributors": []})
+            for field, value in contribution.items():
+                if field not in {"gap_id", "method_reference", "confidence"} and value not in (None, "", []):
+                    item.setdefault(field, value)
+            item["contributors"].append(role)
+            confidence = contribution.get("confidence", "unknown")
+            if confidence == "unknown" or item.get("confidence") in (None, "unknown"):
+                item["confidence"] = confidence
+    result = []
+    for item in merged.values():
+        missing = []
+        for field in ASSESSMENT_REQUIRED_FIELDS:
+            value = item.get(field)
+            if field == "evidence_refs":
+                valid = isinstance(value, list) and bool(value)
+            elif field in {"assumptions", "variables", "governing_equations", "derivation_steps",
+                           "boundary_conditions", "target_domain_constraints"}:
+                valid = isinstance(value, list) and bool(value)
+            else:
+                valid = isinstance(value, str) and bool(value.strip())
+            if not valid:
+                missing.append(field)
+        item["missing_fields"] = missing
+        item["complete"] = not missing
+        result.append(item)
+    return result
