@@ -19,31 +19,44 @@ BLOCKED_PATHS = {"arena/selftest.py", "arena/sandbox.py"}
 def validate_patch(patch):
     if not isinstance(patch, str) or not patch.strip():
         raise ValueError("No unified diff was supplied.")
-    if len(patch.encode("utf-8")) > MAX_PATCH_BYTES or "\x00" in patch:
+    if len(patch.encode("utf-8")) > MAX_PATCH_BYTES or "\\x00" in patch:
         raise ValueError("Patch is empty, oversized, or contains a NUL byte.")
-    paths = []
+
+    diff_headers = []
+    file_headers = []
     for line in patch.splitlines():
-        if line.startswith("+++ ") or line.startswith("--- "):
-            value = line[4:].split("\t", 1)[0].strip()
+        if line.startswith(("rename from ", "rename to ", "copy from ", "copy to ",
+                            "old mode ", "new mode ", "new file mode ", "deleted file mode ")):
+            raise ValueError("Renames, copies, and file-mode changes are not accepted.")
+        if line.startswith("diff --git "):
+            parts = line.split()
+            if len(parts) != 4 or not parts[2].startswith("a/") or not parts[3].startswith("b/"):
+                raise ValueError("Patch contains an invalid Git diff header.")
+            diff_headers.append((parts[2][2:], parts[3][2:]))
+        elif line.startswith("--- ") or line.startswith("+++ "):
+            value = line[4:].split("\\t", 1)[0].strip()
             if value == "/dev/null":
                 raise ValueError("File creation/deletion is not accepted in this first sandbox stage.")
-            if len(value) < 3 or value[1] != "/":
-                raise ValueError("Patch contains an invalid file path.")
-            paths.append(value[2:])
-    if not paths or len(paths) % 2:
-        raise ValueError("Patch must contain paired old/new file paths.")
-    for old, new in zip(paths[::2], paths[1::2]):
-        if old != new:
-            raise ValueError("Renames and path changes are not accepted.")
-        path = Path(old)
-        if path.is_absolute() or ".." in path.parts or not old.startswith("arena/"):
+            prefix = "a/" if line.startswith("--- ") else "b/"
+            if not value.startswith(prefix):
+                raise ValueError("Patch contains an invalid file path header.")
+            file_headers.append(value[2:])
+
+    if not diff_headers or len(file_headers) != 2 * len(diff_headers):
+        raise ValueError("Patch must contain paired Git and unified-diff file paths.")
+    for index, (old_path, new_path) in enumerate(diff_headers):
+        old_header, new_header = file_headers[index * 2:index * 2 + 2]
+        if old_path != new_path or old_path != old_header or new_path != new_header:
+            raise ValueError("Git and unified-diff paths must match; renames are not accepted.")
+        path = Path(old_path)
+        if path.is_absolute() or ".." in path.parts or not old_path.startswith("arena/"):
             raise ValueError("Only files under arena/ may be changed.")
-        if path.suffix != ".py" or old in BLOCKED_PATHS:
+        if path.suffix != ".py" or old_path in BLOCKED_PATHS or " " in old_path:
             raise ValueError("Only permitted arena Python source files may be changed.")
+
     if "GIT binary patch" in patch or "Binary files " in patch:
         raise ValueError("Binary patches are not accepted.")
-    return sorted(set(paths[::2]))
-
+    return sorted({old_path for old_path, _ in diff_headers})
 
 def _run(command, *, cwd=None, timeout=180, env=None):
     return subprocess.run(
