@@ -11,6 +11,7 @@ from .sandbox import validate_patch
 from .client import NvidiaClient
 import inspect
 from types import SimpleNamespace
+from unittest.mock import patch
 
 
 def test_nvidia_client_single_budgeted_call():
