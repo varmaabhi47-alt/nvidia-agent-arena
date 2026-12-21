@@ -222,6 +222,8 @@ def execute(client, task, models, max_calls=12, max_tokens=500, resume_state=Non
             "turns_by_agent": turns_by_agent, "calls_used": calls_used,
             "inference_metrics": inference_metrics,
             "followup_roles": list(followup_roles), "inflight": active,
+            "finalized": stage == "mission_finalized",
+            "final_summary": final if stage == "mission_finalized" else None,
         }
         checkpoint_callback(state, stage)
 
