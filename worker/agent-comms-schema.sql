@@ -23,6 +23,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_job_meta_update ON agent_job_meta(ag
 CREATE TABLE IF NOT EXISTS agent_messages (
   message_id TEXT PRIMARY KEY,
   job_id TEXT NOT NULL,
+  event_id TEXT,
   from_agent TEXT NOT NULL,
   to_agent TEXT,
   message_type TEXT NOT NULL,
@@ -30,6 +31,7 @@ CREATE TABLE IF NOT EXISTS agent_messages (
   created_at INTEGER NOT NULL,
   delivery_status TEXT NOT NULL DEFAULT 'stored'
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_messages_event_id ON agent_messages(event_id) WHERE event_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_agent_messages_job_time ON agent_messages(job_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_agent_messages_recipient ON agent_messages(to_agent, created_at);
 
