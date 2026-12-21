@@ -273,7 +273,7 @@ _FIELD_TERMS = {
 
 def infer_research_field(paper):
     """Infer a coarse field only when title/abstract keyword evidence is decisive."""
-    terms = set(_tokens(str(paper.get("title", "")) + " " + str(paper.get("abstract", "")))
+    terms = set(_tokens(str(paper.get("title", "")) + " " + str(paper.get("abstract", ""))))
     scores = {
         field: len(terms & keywords)
         for field, keywords in _FIELD_TERMS.items()
