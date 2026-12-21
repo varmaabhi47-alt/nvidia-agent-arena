@@ -58,6 +58,14 @@ jobs:
         run: |
           python -m arena.cli selftest
           python -m arena.cli run "$(cat arena_task.txt)" --auto-model --max-calls 50 --max-tokens 500
+      - name: Upload mission report for isolated verification
+        if: always() && hashFiles('runs/*.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: arena-issue-mission-report
+          path: runs/*.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Reply in the issue
         if: always() && hashFiles('runs/*.json') != ''
         uses: actions/github-script@v7
@@ -111,3 +119,27 @@ jobs:
               issue_number: context.issue.number,
               body
             });
+
+  sandbox-verify:
+    needs: reply
+    if: needs.reply.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: arena-issue-mission-report
+          path: runs
+      - name: Verify proposed patch in isolated container
+        run: python -m arena.sandbox "runs/arena-*.json"
+      - name: Upload sandbox verification result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arena-issue-sandbox-verification
+          path: runs/sandbox-verification.json
+          if-no-files-found: ignore
+          retention-days: 7
