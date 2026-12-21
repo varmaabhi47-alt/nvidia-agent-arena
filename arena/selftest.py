@@ -1,4 +1,4 @@
-from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
+from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
 from .research import format_research_context
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
@@ -154,7 +154,16 @@ def run_tests():
     engine_source = open("arena/engine.py", encoding="utf-8").read()
     assert "task_board" in engine_source and "while pending" in engine_source
     assert "max_calls - 2" in engine_source and "build_deterministic_synthesis" in engine_source
-    assert inspect.signature(execute).parameters["max_calls"].default == 50
+    assert inspect.signature(execute).parameters["max_calls"].default == 12
+    assert inspect.signature(run_coordinator).parameters["max_tokens"].default == 500
+    try:
+        execute(None, "budget regression", {}, max_calls=50, max_tokens=500)
+        raise AssertionError("Missions above the 16-call hard ceiling must be rejected")
+    except ValueError:
+        pass
+    engine_source_for_budget = open("arena/engine.py", encoding="utf-8").read()
+    assert "max_tokens=max_tokens, task_board=report[\"task_board\"]" in engine_source_for_budget
+    assert "max_tokens=4096" not in engine_source_for_budget and "max_tokens=3072" not in engine_source_for_budget
     assert "owned_tasks" in inspect.signature(run_agent_turn).parameters
     assert "research_context" in inspect.signature(run_agent_turn).parameters
     assert "arXiv" in format_research_context({"papers":[{"title":"Example","source":"arXiv","url":"https://arxiv.org/abs/1234"}]})
@@ -225,7 +234,7 @@ def run_tests():
     print("PASS: duplicate, malformed and oversized task proposals are filtered")
     print("PASS: assigned work packages are passed to specialist agents")
     print("PASS: no mandatory rounds or per-agent turn quota")
-    print("PASS: 50-call default and extended 100/200/500 ceilings")
+    print("PASS: 12-call default, 16-call hard ceiling, and consistent synthesis token budget")
     print("PASS: bounded public-paper retrieval module and source-context formatting")
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
