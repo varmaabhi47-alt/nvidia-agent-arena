@@ -48,7 +48,7 @@ Worker configuration:
 
 ## D1 migration and webhook registration
 
-Apply `worker/agent-comms-schema.sql` to the same D1 database bound as `DB`. Add `NVIDIA_API_KEY` and `TELEGRAM_INTERNAL_SECRET` as GitHub Actions secrets as well. Deploy the Worker, then run the Telegram workflow with `register_webhook=true` or POST `/internal/agents/register` with the internal bearer secret. Registration reports which bot webhooks were actually accepted.
+Apply `worker/agent-comms-schema.sql` to the same D1 database bound as `DB`. Then apply `worker/agent-event-idempotency.sql` once; it adds the unique event key to an already-created message table without requiring a database reset. If the base schema was already applied, apply only the new idempotency migration. Add `NVIDIA_API_KEY` and `TELEGRAM_INTERNAL_SECRET` as GitHub Actions secrets as well. Deploy the Worker, then run the Telegram workflow with `register_webhook=true` or POST `/internal/agents/register` with the internal bearer secret. Registration reports which bot webhooks were actually accepted.
 
 Each bot uses `https://<worker-host>/telegram/agent/<role-slug>`. The endpoint checks the per-bot Telegram secret header and the existing user allowlist. Registration validates unique bot tokens and webhook secrets, and initializes presence for all 13 roles. Agent jobs are serialized using the existing queue; they do not add another always-on server.
 
