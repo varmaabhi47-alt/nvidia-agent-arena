@@ -110,7 +110,7 @@ async function triggerTelegramRunner(env) {
 
 function isResearchMission(text) {
   const t = String(text || "").trim();
-  if (/^@(team|mission_commander|chief_engineer|science_intelligence|first_principles_engineer|mechanism_engineer|systems_architect|solution_designer|process_engineer|test_engineer|verification_engineer|red_team|engineering|first_principles|operations|test_reliability|adversarial)\\b/i.test(t)) return true;
+  if (/^@(team|mission_commander|chief_engineer|requirements_challenger|first_principles_engineer|science_intelligence|mechanism_engineer|systems_architect|solution_designer|process_engineer|test_engineer|verification_engineer|red_team|integration_synthesizer|mission_control|first_principles|engineering|operations|test_reliability|adversarial)\\b/i.test(t)) return true;
   return /\\b(research|investigate|deep dive|literature review|systematic review|build|create|design|implement|debug|fix|develop|architect|experiment|benchmark|audit|analy[sz]e|compare|evaluate|discover|solve|find sources|scan|scrape|deploy|refactor|write code|make an agent|make a system)\\b/i.test(t)
     || t.length > 650
     || /\\b(step[- ]by[- ]step plan|full project|complete project|end[- ]to[- ]end)\\b/i.test(t);
@@ -273,7 +273,7 @@ async function telegramWebhook(request, env) {
   try {
     await telegramSend(env, message.chat.id, trigger.ok
       ? "Mission accepted. I've triggered the full Arena runner now."
-      : "Mission safely queued, but GitHub Actions could not be triggered (HTTP " + (trigger.status || trigger.reason) + "). The task is preserved; check the Arena GitHub Actions permissions/ARENA_GITHUB_TOKEN.");
+      : "Mission safely queued, but GitHub Actions could not be triggered (HTTP " + (trigger.status || trigger.reason) + "). The task is preserved; check the Arena GitHub Actions permissions/ARENA_GITHUB_TOKEN.", threadId);
   } catch {}
   return json({ ok: true, dispatched: trigger.ok, trigger_status: trigger.status || null, trigger_reason: trigger.reason || null });
 }
