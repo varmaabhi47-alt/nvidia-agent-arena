@@ -147,7 +147,8 @@ jobs:
                           "job_id": job_id,
                           "agent": event.get("agent", "agent"),
                           "to": event.get("to") or [],
-                      "text": event.get("text", "")
+                          "status": event.get("status", "ok"),
+                          "text": event.get("text", "")
                       }
                       request = urllib.request.Request(
                           base + "/internal/agents/event",
