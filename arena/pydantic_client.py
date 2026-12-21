@@ -47,7 +47,11 @@ class NvidiaPydanticClient:
                     "max_tokens": max_tokens,
                     "temperature": temperature,
                     "max_retries": 0,
-                    "extra_body": {"reasoning_budget": reasoning_budget},
+                    "extra_body": {
+                        "reasoning_budget": reasoning_budget,
+                        **({"response_format": {"type": "json_object"}}
+                           if "Return ONLY compact valid JSON" in system else {}),
+                    },
                 },
             )
             usage = result.usage
