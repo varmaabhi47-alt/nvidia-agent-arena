@@ -58,6 +58,10 @@ A received contribution is **not proof of completion**. Work packages are marked
 
 This is mission-scoped autonomy, not a permanently running agent service. A new mission starts when you trigger it with `@arena` or run the workflow manually. GitHub Actions does not keep a worker alive between missions.
 
+### Live paper discovery (read-only)
+
+Each mission now makes bounded, public, no-key searches against **arXiv** and **OpenAlex** (up to five results per source). Retrieved titles, author names, years, abstracts when available, and source URLs are attached to the mission context and saved in the JSON report. Agents can cite these records as `[R1]`, `[R2]`, etc. Search failures are recorded and do not stop the mission. This is discovery from metadata/abstracts—not a claim that full papers were downloaded, read, or peer-reviewed. The APIs are public services and may impose availability or rate limits.
+
 ### The five-step engineering discipline
 
 The team is prompted to apply these steps in order when changing a design or process:
@@ -119,7 +123,7 @@ Previous role mentions such as `@literature_scout`, `@lead_researcher`, and `@sk
 ## Important limitations
 
 - The agents are separate model API calls, not continuously thinking minds.
-- GitHub Actions research mode does not currently browse the web, fetch papers, run experiments, or execute engineering tasks. It can propose research leads, designs, code, and tests, but must not claim those were performed.
+- Missions retrieve a small number of public paper records from arXiv and OpenAlex. They do not yet browse arbitrary websites, download full texts, run experiments, or execute engineering tasks. Agents can propose code and tests, but must not claim those were performed.
 - Treat outputs as hypotheses and plans until independently verified.
 - No paid-provider fallback, automatic billing, purchases, or background agent loop.
 - 500 is an application ceiling, not unlimited free inference.
