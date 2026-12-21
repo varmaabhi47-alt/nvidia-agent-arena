@@ -6,7 +6,7 @@ from collections import deque
 from datetime import datetime, timezone
 
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
-from .research import search_papers, format_research_context, retrieve_abstract_passages
+from .research import (search_papers, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context)
 from .internet import execute_tool_call, TOOL_CATALOG
 from .evaluation import evaluate_report
 
@@ -143,8 +143,35 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     started = time.perf_counter()
     model = models.get("mission_commander") or next(iter(models.values()))
     research_result = search_papers(task, per_source=5)
-    research_result["retrieved_passages"] = retrieve_abstract_passages(task, research_result.get("papers", []))
-    research_context = format_research_context(research_result)
+    primary_papers = list(research_result.get("papers", []))
+    gaps = extract_research_gaps(primary_papers, max_gaps=3)
+    followup = search_gap_followups(gaps, per_source=2, max_gaps=3)
+    merged_papers = list(primary_papers)
+    seen_papers = {(str(p.get("url") or p.get("title") or "").lower()) for p in primary_papers}
+    for paper in followup.get("papers", []):
+        key = str(paper.get("url") or paper.get("title") or "").lower()
+        if key and key not in seen_papers:
+            seen_papers.add(key)
+            merged_papers.append(paper)
+    research_result["papers"] = merged_papers
+    research_result["research_gaps"] = gaps
+    research_result["followup_searches"] = followup.get("searches", [])
+    research_result["followup_errors"] = followup.get("errors", [])
+    gap_links = []
+    followup_papers = merged_papers[len(primary_papers):]
+    for gap in gaps:
+        ranked = rank_gap_method_candidates(gap, followup_papers, top_k=3)
+        candidates = [{
+            "reference": f"R{len(primary_papers) + item['paper_index']}",
+            "score": item["score"],
+            "matched_terms": item["matched_terms"],
+            "status": item["status"],
+        } for item in ranked]
+        gap_links.append({"gap_id": gap["gap_id"], "candidate_papers": candidates})
+    research_result["gap_method_links"] = gap_links
+    retrieval_query = task + " " + " ".join(gap.get("statement", "") for gap in gaps)
+    research_result["retrieved_passages"] = retrieve_abstract_passages(retrieval_query, merged_papers)
+    research_context = format_research_context(research_result) + "\\n\\n" + format_gap_research_context(gaps, gap_links)
     report = {
         "task": task,
         "research": research_result,
