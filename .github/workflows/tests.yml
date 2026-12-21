@@ -24,6 +24,12 @@ on:
         type: choice
         options: ["250", "500", "700"]
         default: "700"
+      client_backend:
+        description: "Inference transport for the live team run"
+        required: true
+        type: choice
+        options: ["pydantic_ai", "openai"]
+        default: "pydantic_ai"
 
 permissions:
   contents: read
@@ -64,6 +70,7 @@ jobs:
           --auto-model
           --max-calls "${{ inputs.max_calls }}"
           --max-tokens "${{ inputs.max_tokens }}"
+          --client-backend "${{ inputs.client_backend }}"
       - name: Upload full conversation transcript
         if: always()
         uses: actions/upload-artifact@v4
