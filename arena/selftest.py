@@ -1,7 +1,7 @@
 import json
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
-from .research import format_research_context, retrieve_abstract_passages
+from .research import (format_research_context, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context)
 from .evidence import audit_citation_evidence
 from .evaluation import audit_metric_claims, evaluate_report
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
@@ -82,6 +82,28 @@ def test_report_quality_gates():
     assert audit_metric_claims(base)["passed"]
 
 
+
+def test_gap_driven_research_planning():
+    primary = [{
+        "title": "Sparse retrieval under domain shift",
+        "abstract": "Sparse retrieval improves document search. However, robustness under domain shift remains challenging because vocabulary changes reduce recall."
+    }]
+    gaps = extract_research_gaps(primary)
+    assert len(gaps) == 1 and gaps[0]["gap_id"] == "G1"
+    assert gaps[0]["source_reference"] == "R1"
+    assert gaps[0]["evidence_level"] == "abstract_only"
+    candidates = [
+        {"title": "Domain adaptation for retrieval", "abstract": "Methods improve robustness under domain shift and vocabulary changes."},
+        {"title": "Image generation", "abstract": "A diffusion model creates images from text."},
+    ]
+    ranked = rank_gap_method_candidates(gaps[0], candidates)
+    assert ranked and ranked[0]["paper_index"] == 1
+    assert ranked[0]["status"] == "candidate_match_requires_human_or_agent_review"
+    context = format_gap_research_context(gaps, [{"gap_id": "G1", "candidate_papers": [{"reference": "R2", "score": 0.4}]}])
+    assert "G1" in context and "[R2]" in context
+    assert extract_research_gaps([{"abstract": "This paper presents a useful approach for document retrieval."}]) == []
+
+
 def test_quality_benchmark_fixture():
     with open("eval/quality_benchmark.jsonl", encoding="utf-8") as handle:
         cases = [json.loads(line) for line in handle if line.strip()]
@@ -111,7 +133,7 @@ def run_tests():
     test_verbatim_citation_evidence_audit()
     test_ranked_abstract_passage_retrieval()
     test_report_quality_gates()
-    test_quality_benchmark_fixture()
+    test_quality_benchmark_fixture()\n    test_gap_driven_research_planning()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -211,7 +233,7 @@ def run_tests():
     print("PASS: cited paper excerpts must match retrieved abstract text exactly")
     print("PASS: ranked abstract passage retrieval is deterministic and source-linked")
     print("PASS: report quality gates detect missing agent contributions and unqualified metric claims")
-    print("PASS: six-case JSONL report quality benchmark fixture parses")
+    print("PASS: six-case JSONL report quality benchmark fixture parses")\n    print("PASS: explicit abstract gaps generate bounded targeted follow-up candidates")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
     print("PASS: full specialist swarm starts by default with reserved synthesis recovery")
