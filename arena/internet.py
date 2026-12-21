@@ -80,13 +80,43 @@ def _get(url, headers=None, max_bytes=MAX_BYTES):
 def _text(value, limit=500):
     return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
 
-def _query(args):
-    raw = args.get("query") or args.get("question") or args.get("topic") or args.get("search_terms") or ""
-    query = _text(raw, 240)
+def _normalize_search_query(raw):
+    """Repair common malformed search-query wrappers without inventing a topic."""
+    if isinstance(raw, dict):
+        raw = raw.get("query") or raw.get("text") or raw.get("value") or raw.get("question") or ""
+    query = str(raw or "").strip()
+    query = re.sub(r"(?i)^\s*(?:query|search(?: terms?)?|question|topic)\s*[:=]\s*", "", query)
+    query = query.strip().strip("\"' ")
+    query = re.sub(r"\s+", " ", query)
     query = re.sub(r"^[\s\W_]+|[\s\W_]+$", "", query)
     if len(query) < 3:
-        raise ValueError("Search query is missing or too short; provide a topic-specific query (at least 3 characters).")
-    return query
+        tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9-]{2,}", query)
+        query = " ".join(tokens)
+    if len(query) < 3:
+        raise ValueError("Search query is missing or too short after bounded normalization.")
+    return query[:240]
+
+
+def _query(args):
+    raw = args.get("query") or args.get("question") or args.get("topic") or args.get("search_terms") or ""
+    return _normalize_search_query(raw)
+
+
+def _normalize_public_url(value):
+    """Normalize a public link to HTTPS; normal SSRF and redirect guards still apply."""
+    raw = _text(value, 1500).strip().strip("<>\"' ")
+    if not raw:
+        raise ValueError("A URL is required.")
+    if raw.startswith("//"):
+        raw = "https:" + raw
+    elif "://" not in raw:
+        raw = "https://" + raw.lstrip("/")
+    parsed = urllib.parse.urlsplit(raw)
+    if parsed.scheme.lower() == "http":
+        parsed = parsed._replace(scheme="https")
+    if parsed.scheme.lower() != "https":
+        raise ValueError("Only public HTTPS URLs are allowed.")
+    return urllib.parse.urlunsplit(parsed._replace(fragment=""))
 
 class _SearchResults(html.parser.HTMLParser):
     def __init__(self):
@@ -117,24 +147,28 @@ class _SearchResults(html.parser.HTMLParser):
 
 def web_search(args):
     query = _query(args)
-    variants = [query]
     simplified = re.sub(r"[^A-Za-z0-9\s-]", " ", query)
     simplified = re.sub(r"\s+", " ", simplified).strip()
-    if simplified and simplified.casefold() != query.casefold():
-        variants.append(simplified[:200])
+    variants = list(dict.fromkeys([query, simplified[:200], " ".join(re.findall(r"[A-Za-z0-9-]{3,}", simplified)[:8])]))
     parser = _SearchResults()
     last_error = None
-    for candidate in variants[:2]:
-        try:
-            url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": candidate})
-            raw, _ = _get(url, headers={"Accept": "text/html"})
-            parser = _SearchResults()
-            parser.feed(raw.decode("utf-8", "replace"))
-            if parser.items:
-                query = candidate
-                break
-        except Exception as exc:
-            last_error = exc
+    attempts = []
+    for candidate in [item for item in variants if len(item) >= 3][:3]:
+        for retry in range(2):
+            try:
+                url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": candidate})
+                raw, _ = _get(url, headers={"Accept": "text/html"})
+                parser = _SearchResults()
+                parser.feed(raw.decode("utf-8", "replace"))
+                attempts.append({"query": candidate, "attempt": retry + 1, "result_count": len(parser.items)})
+                if parser.items:
+                    query = candidate
+                    break
+            except Exception as exc:
+                last_error = exc
+                attempts.append({"query": candidate, "attempt": retry + 1, "error": type(exc).__name__})
+        if parser.items:
+            break
     if not parser.items and last_error:
         raise last_error
     results, seen = [], set()
@@ -144,10 +178,10 @@ def web_search(args):
             results.append(item)
         if len(results) >= 6:
             break
-    return {"query": query, "results": results, "note": "Search snippets may be incomplete; open primary sources to verify."}
+    return {"query": query, "results": results, "attempts": attempts, "note": "Search snippets may be incomplete; open primary sources to verify."}
 
 def fetch_url(args):
-    url = _text(args.get("url"), 1500)
+    url = _normalize_public_url(args.get("url"))
     raw, final_url = _get(url)
     content_type = ""
     # Keep the response bounded and extract readable text without executing scripts.
@@ -308,7 +342,7 @@ def search_scholarly_papers(args):
 
 
 def fetch_pdf(args):
-    url = _text(args.get("url"), 1500)
+    url = _normalize_public_url(args.get("url"))
     _validate_public_https(url)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/pdf"})
     with _OPENER.open(req, timeout=TIMEOUT) as response:
