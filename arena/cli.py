@@ -24,9 +24,10 @@ def main():
     commands.add_parser("models")
     run = commands.add_parser("run")
     run.add_argument("task")
-    run.add_argument("--max-calls", type=int, choices=(6, 10, 12, 16, 50, 100, 200, 500), default=50)
-    run.add_argument("--max-tokens", type=int, default=500)
+    run.add_argument("--max-calls", type=int, choices=(6, 10, 12, 16), default=12)
+    run.add_argument("--max-tokens", type=int, choices=(250, 500, 700), default=500)
     run.add_argument("--auto-model", action="store_true", help="Choose an available chat model automatically")
+    run.add_argument("--resume-checkpoint", help="Path to a D1-restored mission checkpoint JSON file")
     run.add_argument("--client-backend", choices=("openai", "pydantic_ai"),
                      default=os.getenv("ARENA_CLIENT_BACKEND", "openai"),
                      help="Inference transport; OpenAI SDK remains the default")
@@ -60,7 +61,29 @@ def main():
         sys.exit("Set all AGENT_MODEL_* values or use --auto-model.")
 
     from .engine import execute
-    report = execute(client, args.task, cfg.models, args.max_calls, args.max_tokens)
+    resume_state = None
+    if args.resume_checkpoint:
+        with open(args.resume_checkpoint, encoding="utf-8") as handle:
+            resume_state = json.load(handle)
+    lease = None
+    checkpoint_callback = None
+    job_id = os.getenv("ARENA_JOB_ID")
+    lease_token = os.getenv("ARENA_LEASE_TOKEN")
+    worker_url = os.getenv("ARENA_WORKER_URL")
+    internal_secret = os.getenv("TELEGRAM_INTERNAL_SECRET")
+    if job_id and lease_token and worker_url and internal_secret:
+        from .durable import DurableMissionLease
+        lease = DurableMissionLease(worker_url, internal_secret, job_id, lease_token)
+        lease.start()
+        checkpoint_callback = lease.checkpoint
+    try:
+        report = execute(client, args.task, cfg.models, args.max_calls, args.max_tokens,
+                         resume_state=resume_state, checkpoint_callback=checkpoint_callback)
+        if lease:
+            lease.assert_owned()
+    finally:
+        if lease:
+            lease.stop()
     print("\n=== LIVE RESEARCH TEAM CONVERSATION ===\n")
     for message in report["conversation"]:
         print(f"\n--- MESSAGE {message['sequence']} | {message['from'].upper()} -> {message['to']} [{message['status']}] ---\n")

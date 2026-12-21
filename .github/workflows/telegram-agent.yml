@@ -5,15 +5,25 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/telegram-agent.yml"
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
       register_webhook:
-        description: "Register Telegram webhook after Worker secrets are configured"
+        description: "Register the 13 agent webhooks after Worker secrets are configured"
         required: false
         type: boolean
         default: false
+      max_calls:
+        description: "NVIDIA calls per mission (12 default, 16 maximum)"
+        required: false
+        type: choice
+        options: ["6", "10", "12", "16"]
+        default: "12"
+      max_tokens:
+        description: "Maximum output tokens per NVIDIA call"
+        required: false
+        type: choice
+        options: ["250", "500", "700"]
+        default: "500"
 
 permissions:
   contents: read
@@ -39,33 +49,26 @@ jobs:
         run: |
           python - <<'PY'
           import json, os, urllib.error, urllib.request
-          url = os.environ["ARENA_WORKER_URL"].rstrip("/") + "/internal/telegram/register"
-          req = urllib.request.Request(
-              url,
-              data=b"{}", method="POST",
-              headers={"Authorization": "Bearer " + os.environ["TELEGRAM_INTERNAL_SECRET"], "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
+          mesh_url = os.environ["ARENA_WORKER_URL"].rstrip("/") + "/internal/agents/register"
+          mesh_req = urllib.request.Request(
+              mesh_url, data=b"{}", method="POST",
+              headers={"Authorization": "Bearer " + os.environ["TELEGRAM_INTERNAL_SECRET"],
+                       "Content-Type": "application/json", "User-Agent": "NVIDIA-Agent-Arena"}
           )
           try:
-              with urllib.request.urlopen(req, timeout=30) as response:
-                  status = response.status
-                  body = response.read(4096).decode("utf-8", "replace")
-                  headers = response.headers
+              with urllib.request.urlopen(mesh_req, timeout=90) as response:
+                  mesh_status = response.status
+                  mesh_body = response.read(12000).decode("utf-8", "replace")
           except urllib.error.HTTPError as error:
-              status = error.code
-              body = error.read(4096).decode("utf-8", "replace")
-              headers = error.headers
-          except Exception as error:
-              raise SystemExit("Webhook request could not reach the Worker: " + type(error).__name__)
-          print("Worker response status:", status)
-          print("Cloudflare ray:", headers.get("cf-ray", "not supplied"))
-          print("Server:", headers.get("server", "not supplied"))
-          print("Response body:", body[:3000])
+              mesh_status = error.code
+              mesh_body = error.read(12000).decode("utf-8", "replace")
+          print("Agent mesh registration:", mesh_status, mesh_body[:10000])
           try:
-              result = json.loads(body)
+              mesh_result = json.loads(mesh_body)
           except Exception:
-              raise SystemExit("Worker returned a non-JSON response; inspect the status and response body above.")
-          if status < 200 or status >= 300 or not result.get("ok"):
-              raise SystemExit("Telegram webhook registration failed; diagnostic response shown above.")
+              raise SystemExit("Agent mesh returned a non-JSON response.")
+          if mesh_status < 200 or mesh_status >= 300 or not mesh_result.get("ok"):
+              raise SystemExit("Not all 13 agent bot webhooks registered. Configure AGENT_BOTS_JSON and retry.")
           PY
       - name: Claim one private queued mission
         id: claim
@@ -73,6 +76,8 @@ jobs:
         env:
           ARENA_WORKER_URL: https://nvidia-agent-arena-chat.varmaabhi47.workers.dev
           TELEGRAM_INTERNAL_SECRET: ${{ secrets.TELEGRAM_INTERNAL_SECRET }}
+          ARENA_MAX_CALLS: ${{ inputs.max_calls || '12' }}
+          ARENA_MAX_TOKENS: ${{ inputs.max_tokens || '500' }}
         run: |
           python - <<'PY'
           import json, os, urllib.request
@@ -87,6 +92,10 @@ jobs:
           if job.get("job_id"):
               with open("telegram-task.json", "w", encoding="utf-8") as handle:
                   json.dump(job, handle)
+              if job.get("checkpoint"):
+                  job["checkpoint"]["checkpoint_version"] = job.get("checkpoint_version")
+                  with open("mission-checkpoint.json", "w", encoding="utf-8") as handle:
+                      json.dump(job["checkpoint"], handle)
               value = "true"
           else:
               value = "false"
@@ -103,29 +112,74 @@ jobs:
           NVIDIA_BASE_URL: https://integrate.api.nvidia.com/v1
           ARENA_WORKER_URL: https://nvidia-agent-arena-chat.varmaabhi47.workers.dev
           TELEGRAM_INTERNAL_SECRET: ${{ secrets.TELEGRAM_INTERNAL_SECRET }}
+          ARENA_JOB_ID: ""
+          ARENA_LEASE_TOKEN: ""
+          ARENA_MAX_CALLS: ${{ inputs.max_calls || '12' }}
+          ARENA_MAX_TOKENS: ${{ inputs.max_tokens || '500' }}
         run: |
           python -m arena.cli selftest
           python - <<'PY'
-          import glob, json, os, subprocess, sys, urllib.request
+          import glob, json, os, subprocess, sys, time, urllib.error, urllib.request
           with open("telegram-task.json", encoding="utf-8") as handle:
               job = json.load(handle)
           job_id, task = job["job_id"], job["task"]
+          lease_token = job["lease_token"]
+          os.environ["ARENA_JOB_ID"] = job_id
+          os.environ["ARENA_LEASE_TOKEN"] = lease_token
           base = os.environ["ARENA_WORKER_URL"].rstrip("/")
           secret = os.environ["TELEGRAM_INTERNAL_SECRET"]
 
           def send(payload):
+              payload = dict(payload)
+              payload["lease_token"] = lease_token
               data = json.dumps(payload).encode()
-              req = urllib.request.Request(
-                  base + "/internal/telegram/reply", data=data, method="POST",
-                  headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
-              )
-              with urllib.request.urlopen(req, timeout=30) as response:
-                  return json.loads(response.read().decode())
+              for attempt in range(4):
+                  req = urllib.request.Request(
+                      base + "/internal/telegram/reply", data=data, method="POST",
+                      headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json",
+                               "User-Agent": "NVIDIA-Agent-Arena"}
+                  )
+                  try:
+                      with urllib.request.urlopen(req, timeout=45) as response:
+                          return json.loads(response.read().decode())
+                  except urllib.error.HTTPError as error:
+                      if error.code not in (408, 429, 500, 502, 503, 504) or attempt == 3:
+                          raise
+                  except (urllib.error.URLError, TimeoutError):
+                      if attempt == 3:
+                          raise
+                  time.sleep(0.75 * (2 ** attempt))
+              raise RuntimeError("Final Telegram delivery exhausted retries")
+
+          def post_agent_event(payload):
+              payload = dict(payload)
+              payload["lease_token"] = lease_token
+              data = json.dumps(payload).encode()
+              for attempt in range(4):
+                  req = urllib.request.Request(
+                      base + "/internal/agents/event", data=data, method="POST",
+                      headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json",
+                               "User-Agent": "NVIDIA-Agent-Arena"}
+                  )
+                  try:
+                      with urllib.request.urlopen(req, timeout=30) as response:
+                          return json.loads(response.read().decode())
+                  except urllib.error.HTTPError as error:
+                      if error.code not in (429, 500, 502, 503, 504) or attempt == 3:
+                          raise
+                  except (urllib.error.URLError, TimeoutError):
+                      if attempt == 3:
+                          raise
+                  time.sleep(0.5 * (2 ** attempt))
+              raise RuntimeError("Agent event delivery exhausted retries")
 
           try:
               process = subprocess.Popen(
                   [sys.executable, "-m", "arena.cli", "run", task,
-                   "--auto-model", "--max-calls", "16", "--max-tokens", "1800"],
+                   "--auto-model", "--client-backend", "pydantic_ai",
+                   "--max-calls", os.getenv("ARENA_MAX_CALLS", "12"),
+                   "--max-tokens", os.getenv("ARENA_MAX_TOKENS", "500"),
+                   *(["--resume-checkpoint", "mission-checkpoint.json"] if os.path.exists("mission-checkpoint.json") else [])],
                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
               )
               for line in process.stdout:
@@ -136,16 +190,15 @@ jobs:
                       event = json.loads(line[len("ARENA_EVENT:"):])
                       payload = {
                           "job_id": job_id,
+                          "event_id": job_id + ":" + str(event.get("sequence", 1)),
                           "agent": event.get("agent", "agent"),
-                          "text": ("↳ To: " + ", ".join(event.get("to") or ["open team discussion"]) + "\n\n" + event.get("text", "")).strip()
+                          "to": event.get("to") or [],
+                          "status": event.get("status", "ok"),
+                          "latency_seconds": event.get("latency_seconds", 0),
+                          "model": event.get("model", ""),
+                          "text": event.get("text", "")
                       }
-                      request = urllib.request.Request(
-                          base + "/internal/telegram/progress",
-                          data=json.dumps(payload).encode(), method="POST",
-                          headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
-                      )
-                      with urllib.request.urlopen(request, timeout=30) as response:
-                          delivery = json.loads(response.read().decode())
+                      delivery = post_agent_event(payload)
                       if not delivery.get("ok"):
                           print("Progress delivery was not accepted:", delivery)
                   except Exception as progress_error:
@@ -153,7 +206,7 @@ jobs:
               return_code = process.wait(timeout=3300)
               files = sorted(glob.glob("runs/arena-*.json"), key=os.path.getmtime)
               if return_code != 0 or not files:
-                  answer = "The Arena mission could not complete. Check the NVIDIA API key, model access and GitHub Actions logs."
+                  raise RuntimeError("Arena runner stopped before a completed report; the D1 checkpoint is retained for recovery.")
               else:
                   with open(files[-1], encoding="utf-8") as handle:
                       report = json.load(handle)
@@ -177,18 +230,23 @@ jobs:
                       if report.get("code_change_proposals"):
                           answer += "\n\nA code patch was proposed but not applied automatically."
               try:
-                  delivery = send({"job_id": job_id, "text": answer[:3900]})
+                  delivery = send({"job_id": job_id, "lease_token": lease_token, "text": answer[:3900]})
                   if not delivery.get("ok"):
                       print("Final Telegram delivery was not accepted:", delivery)
               except Exception as delivery_error:
                   print("Final Telegram delivery warning:", type(delivery_error).__name__)
-          except Exception:
+          except Exception as mission_error:
               try:
-                  send({
-                      "job_id": job_id,
-                      "text": "The Arena mission failed before a final answer could be delivered. Check the GitHub Actions run for a diagnostic."
-                  })
-              except Exception as delivery_error:
-                  print("Failure notification delivery warning:", type(delivery_error).__name__)
+                  data = json.dumps({"job_id": job_id, "lease_token": lease_token,
+                                     "error": type(mission_error).__name__ + ": " + str(mission_error)[:350]}).encode()
+                  request = urllib.request.Request(
+                      base + "/internal/telegram/release", data=data, method="POST",
+                      headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json",
+                               "User-Agent": "NVIDIA-Agent-Arena"}
+                  )
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      print("Mission released for checkpoint recovery:", response.read().decode()[:500])
+              except Exception as release_error:
+                  print("Lease release warning; expiry will recover it:", type(release_error).__name__)
               raise
           PY

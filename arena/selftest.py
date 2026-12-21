@@ -1,4 +1,4 @@
-from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
+from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
 from .research import format_research_context
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
@@ -135,10 +135,82 @@ def test_full_arena_engine_integration_and_failure_isolation():
     assert len(fake.calls) == 13, len(fake.calls)
 
 
+def test_checkpoint_resume_and_call_budget():
+    from . import engine
+
+    class FakeTransport:
+        def __init__(self):
+            self.roles = []
+        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None):
+            if "you are the final-only integration synthesizer" in system.lower():
+                return {"text": "RESUMED_FINAL", "latency_seconds": 0.01, "prompt_tokens": 2,
+                        "completion_tokens": 3, "retry_count": 0, "finish_reason": "stop", "attempts": []}
+            role = next((name for name in ROLES if name.replace("_", " ").upper() in system.upper()), "unknown")
+            self.roles.append(role)
+            return {"text": json.dumps({"message": "Checkpointed finding.", "to": [],
+                    "tool_calls": [], "tasks": [], "code_patch": ""}),
+                    "latency_seconds": 0.01, "prompt_tokens": 2, "completion_tokens": 3,
+                    "retry_count": 0, "finish_reason": "stop", "attempts": []}
+
+    fake = FakeTransport()
+    models = {role: "fake-model" for role in (*ROLES, "judge")}
+    saved = []
+    crashed = {"done": False}
+    def crash_after_first_turn(state, stage):
+        saved.append(json.loads(json.dumps(state)))
+        if stage == "agent_turn_completed" and not crashed["done"]:
+            crashed["done"] = True
+            raise RuntimeError("synthetic runner crash after durable turn checkpoint")
+
+    original_cwd = os.getcwd()
+    try:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            os.chdir(temp_dir)
+            with patch.object(engine, "search_papers", return_value={"papers": [], "errors": []}), \
+                 patch.object(engine, "format_research_context", return_value="No external papers were retrieved."):
+                try:
+                    engine.execute(fake, "Resume a checkpointed mission", models, max_calls=6, max_tokens=250,
+                                   checkpoint_callback=crash_after_first_turn)
+                    raise AssertionError("synthetic crash should interrupt the first runner")
+                except RuntimeError as exc:
+                    assert "synthetic runner crash" in str(exc)
+                checkpoint = saved[-1]
+                assert len(checkpoint["report"]["conversation"]) == 1
+                completed_role = checkpoint["report"]["conversation"][0]["from"]
+                resumed = engine.execute(fake, "Resume a checkpointed mission", models, max_calls=6, max_tokens=250,
+                                          resume_state=checkpoint)
+                assert [x["from"] for x in resumed["conversation"]].count(completed_role) == 1
+                assert resumed["final_summary"]["text"] == "RESUMED_FINAL"
+                assert resumed["calls_attempted"] <= 6
+
+                # A crash after reserving a call but before its result must replay that
+                # turn while counting the abandoned reservation against the same cap.
+                inflight_states = []
+                def crash_before_call(state, stage):
+                    inflight_states.append(json.loads(json.dumps(state)))
+                    if stage == "before_agent_call":
+                        raise RuntimeError("synthetic crash after call reservation")
+                try:
+                    engine.execute(fake, "Resume an in-flight mission", models, max_calls=6, max_tokens=250,
+                                   checkpoint_callback=crash_before_call)
+                    raise AssertionError("in-flight crash should interrupt")
+                except RuntimeError as exc:
+                    assert "call reservation" in str(exc)
+                inflight = inflight_states[-1]
+                assert inflight["calls_used"] == 1 and inflight["inflight"]["phase"] == "agent"
+                replayed = engine.execute(fake, "Resume an in-flight mission", models, max_calls=6, max_tokens=250,
+                                          resume_state=inflight)
+                assert replayed["calls_attempted"] <= 6
+                assert len(replayed["conversation"]) >= 1
+    finally:
+        os.chdir(original_cwd)
+
+
 def run_tests():
     test_nvidia_client_single_budgeted_call()
     test_pydantic_client_single_budgeted_call()
     test_full_arena_engine_integration_and_failure_isolation()
+    test_checkpoint_resume_and_call_budget()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -154,7 +226,16 @@ def run_tests():
     engine_source = open("arena/engine.py", encoding="utf-8").read()
     assert "task_board" in engine_source and "while pending" in engine_source
     assert "max_calls - 2" in engine_source and "build_deterministic_synthesis" in engine_source
-    assert inspect.signature(execute).parameters["max_calls"].default == 50
+    assert inspect.signature(execute).parameters["max_calls"].default == 12
+    assert inspect.signature(run_coordinator).parameters["max_tokens"].default == 500
+    try:
+        execute(None, "budget regression", {}, max_calls=50, max_tokens=500)
+        raise AssertionError("Missions above the 16-call hard ceiling must be rejected")
+    except ValueError:
+        pass
+    engine_source_for_budget = open("arena/engine.py", encoding="utf-8").read()
+    assert "max_tokens=max_tokens, task_board=report[\"task_board\"]" in engine_source_for_budget
+    assert "max_tokens=4096" not in engine_source_for_budget and "max_tokens=3072" not in engine_source_for_budget
     assert "owned_tasks" in inspect.signature(run_agent_turn).parameters
     assert "research_context" in inspect.signature(run_agent_turn).parameters
     assert "arXiv" in format_research_context({"papers":[{"title":"Example","source":"arXiv","url":"https://arxiv.org/abs/1234"}]})
@@ -225,12 +306,13 @@ def run_tests():
     print("PASS: duplicate, malformed and oversized task proposals are filtered")
     print("PASS: assigned work packages are passed to specialist agents")
     print("PASS: no mandatory rounds or per-agent turn quota")
-    print("PASS: 50-call default and extended 100/200/500 ceilings")
+    print("PASS: 12-call default, 16-call hard ceiling, and consistent synthesis token budget")
     print("PASS: bounded public-paper retrieval module and source-context formatting")
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
+    print("PASS: durable mission checkpoint resume, in-flight replay and total call-budget preservation")
     print("PASS: PydanticAI adapter one-run, zero-retry and reasoning-budget contract")
     print("PASS: full 12-specialist plus final-synthesizer engine integration, failure isolation and token telemetry")
     print("PASS: full specialist swarm starts by default with reserved synthesis recovery")

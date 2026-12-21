@@ -137,9 +137,14 @@ def build_deterministic_synthesis(task, conversation, error):
     return "\n".join(lines)
 
 
-def execute(client, task, models, max_calls=50, max_tokens=500):
-    if max_calls not in (6, 10, 12, 16, 50, 100, 200, 500):
-        raise ValueError("max_calls must be one of 6, 10, 12, 16, 50, 100, 200 or 500")
+def execute(client, task, models, max_calls=12, max_tokens=500, resume_state=None, checkpoint_callback=None):
+    if resume_state:
+        saved_limits = resume_state.get("report", {}).get("limits", {})
+        max_calls = int(saved_limits.get("max_calls", max_calls))
+        max_tokens = int(saved_limits.get("max_tokens_per_call", max_tokens))
+        models = resume_state.get("report", {}).get("models", models)
+    if max_calls not in (6, 10, 12, 16):
+        raise ValueError("max_calls must be one of 6, 10, 12 or 16")
     started = time.perf_counter()
     model = models.get("mission_commander") or next(iter(models.values()))
     research_result = search_papers(task, per_source=5)
@@ -170,17 +175,67 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     }
 
     initial_roles = order_initial_agents(task, resolve_initial_agents(task))
-    pending = deque((role, None) for role in initial_roles)
-    queued = {role for role, _ in pending}
-    report["coordination"]["directly_addressed"] = [role for role, _ in pending]
-    turns_by_agent = {role: 0 for role in ROLES}
-    calls_used = 0
-    inference_metrics = {
-        "requests_attempted": 0, "requests_succeeded": 0, "requests_failed": 0,
-        "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
-        "latency_seconds_total": 0.0, "retry_count": 0, "calls": [],
-        "execution_mode": "serial_dependency_aware_queue", "max_concurrency": 1,
-    }
+    if resume_state:
+        if int(resume_state.get("version", 0)) != 1 or resume_state.get("task") != task:
+            raise ValueError("Mission checkpoint version or task does not match.")
+        report = resume_state["report"]
+        research_context = resume_state["research_context"]
+        pending = deque(tuple(item) for item in resume_state["pending"])
+        queued = set(resume_state["queued"])
+        turns_by_agent = {role: int(value) for role, value in resume_state["turns_by_agent"].items()}
+        calls_used = int(resume_state["calls_used"])
+        inference_metrics = resume_state["inference_metrics"]
+        followup_roles = set(resume_state.get("followup_roles", []))
+        inflight = resume_state.get("inflight")
+        replaying_inflight = bool(resume_state.get("replay_pending") or (inflight and inflight.get("phase") == "agent"))
+        if inflight and inflight.get("phase") == "agent":
+            role = inflight["role"]
+            turns_by_agent[role] = max(0, turns_by_agent.get(role, 0) - 1)
+            for item in report["task_board"]:
+                if item.get("id") in inflight.get("owned_task_ids", []) and item.get("status") == "in_progress":
+                    item["status"] = "assigned"
+            if role not in queued:
+                pending.appendleft((role, inflight.get("task_id")))
+                queued.add(role)
+            followup_roles.add(role)
+        report.setdefault("recovery", []).append({
+            "resumed_at": datetime.now(timezone.utc).isoformat(),
+            "checkpoint_version": resume_state.get("checkpoint_version"),
+            "replayed_inflight": bool(inflight),
+        })
+    else:
+        pending = deque((role, None) for role in initial_roles)
+        queued = {role for role, _ in pending}
+        report["coordination"]["directly_addressed"] = [role for role, _ in pending]
+        turns_by_agent = {role: 0 for role in ROLES}
+        calls_used = 0
+        inference_metrics = {
+            "requests_attempted": 0, "requests_succeeded": 0, "requests_failed": 0,
+            "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+            "latency_seconds_total": 0.0, "retry_count": 0, "calls": [],
+            "execution_mode": "serial_dependency_aware_queue", "max_concurrency": 1,
+        }
+        followup_roles = set()
+        inflight = None
+        replaying_inflight = False
+
+    def persist_checkpoint(stage, active=None):
+        if checkpoint_callback is None:
+            return
+        state = {
+            "version": 1, "task": task, "report": report,
+            "research_context": research_context,
+            "pending": list(pending), "queued": list(queued),
+            "turns_by_agent": turns_by_agent, "calls_used": calls_used,
+            "inference_metrics": inference_metrics,
+            "followup_roles": list(followup_roles), "inflight": active,
+            "replay_pending": replaying_inflight,
+            "finalized": stage == "mission_finalized",
+            "final_summary": final if stage == "mission_finalized" else None,
+        }
+        checkpoint_callback(state, stage)
+
+    persist_checkpoint("mission_initialized")
 
     def record_inference(agent, result=None, error=None):
         inference_metrics["requests_attempted"] += 1
@@ -204,10 +259,8 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         inference_metrics["calls"].append(entry)
         return result
 
-    followup_roles = set()
-
     # Reserve two requests for final synthesis plus one compact recovery attempt.
-    while pending and calls_used < max_calls - 2:
+    while pending and (calls_used < max_calls - 2 or (replaying_inflight and calls_used < max_calls - 1)):
         role, task_id = pending.popleft()
         queued.discard(role)
         if role in FINAL_ONLY_ROLES or turns_by_agent[role] >= 2 or (turns_by_agent[role] >= 1 and role not in followup_roles):
@@ -221,6 +274,13 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         ]
         for item in owned:
             item["status"] = "in_progress"
+
+        # Reserve the NVIDIA call durably before invoking the provider. If the runner
+        # dies during the request, the retry consumes another slot from the same mission cap.
+        calls_used += 1
+        inflight = {"phase": "agent", "role": role, "task_id": task_id,
+                    "owned_task_ids": [item["id"] for item in owned]}
+        persist_checkpoint("before_agent_call", inflight)
 
         call_error = None
         try:
@@ -241,7 +301,6 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             result["to"] = []
             result["tasks"] = []
             result["tool_calls"] = []
-        calls_used += 1
         sequence = len(report["conversation"]) + 1
         tool_requests = result.get("tool_calls", []) if status == "ok" else []
         tool_requests = tool_requests[:2] if isinstance(tool_requests, list) else []
@@ -281,6 +340,8 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             "status": status,
             "text": str(result.get("message", ""))[:3200],
             "sequence": sequence,
+            "latency_seconds": result.get("latency_seconds", 0),
+            "model": result.get("model", models.get(role, model)),
             "to": recipients,
         }, ensure_ascii=False), flush=True)
 
@@ -344,6 +405,10 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                 queued.add(recipient)
                 followup_roles.add(recipient)
 
+        inflight = None
+        replaying_inflight = False
+        persist_checkpoint("agent_turn_completed")
+
     report["coordination"]["pending_recipients_at_limit"] = [role for role, _ in pending]
     report["coordination"]["turns_by_agent"] = turns_by_agent
     report["coordination"]["stop_reason"] = "no queued work remains" if not pending else "call budget reached"
@@ -354,28 +419,44 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     )
 
     final = {"status": "skipped"}
-    if calls_used < max_calls:
+    if resume_state and resume_state.get("finalized"):
+        final = resume_state["final_summary"]
+    elif (resume_state and resume_state.get("inflight") and
+          str(resume_state["inflight"].get("phase", "")).startswith("synthesis") and calls_used >= max_calls):
+        final = {
+            "status": "ok",
+            "text": build_deterministic_synthesis(
+                task, report["conversation"],
+                "The runner restarted after reserving the final synthesis call; the mission-wide NVIDIA call budget is exhausted.",
+            ),
+            "synthesis_mode": "evidence_preserving_fallback",
+            "synthesis_warning": "Recovered without exceeding the persisted mission call ceiling.",
+        }
+    elif calls_used < max_calls:
         synthesis_model = models.get("judge", model)
+        calls_used += 1
+        persist_checkpoint("before_synthesis_call", {"phase": "synthesis"})
         try:
             final = {
                 "status": "ok",
                 **record_inference("integration_synthesizer", run_coordinator(
                     client, task, report["conversation"], synthesis_model,
-                    max_tokens=4096, task_board=report["task_board"],
+                    max_tokens=max_tokens, task_board=report["task_board"],
                     research_context=research_context, reasoning_budget=768,
                 )),
                 "synthesis_mode": "nvidia",
             }
         except Exception as first_error:
             record_inference("integration_synthesizer", error=first_error)
-            calls_used += 1
             if calls_used < max_calls:
+                calls_used += 1
+                persist_checkpoint("before_synthesis_recovery", {"phase": "synthesis_recovery"})
                 try:
                     final = {
                         "status": "ok",
                         **record_inference("integration_synthesizer", run_coordinator(
                             client, task, report["conversation"], synthesis_model,
-                            max_tokens=3072, task_board=report["task_board"],
+                            max_tokens=max_tokens, task_board=report["task_board"],
                             research_context=research_context, reasoning_budget=384,
                             recovery=True,
                         )),
@@ -390,9 +471,6 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                         "synthesis_mode": "evidence_preserving_fallback",
                         "synthesis_warning": str(second_error)[:500],
                     }
-                    calls_used += 1
-                else:
-                    calls_used += 1
             else:
                 final = {
                     "status": "ok",
@@ -400,10 +478,9 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                     "synthesis_mode": "evidence_preserving_fallback",
                     "synthesis_warning": str(first_error)[:500],
                 }
-        else:
-            calls_used += 1
 
     report["final_summary"] = final
+    persist_checkpoint("mission_finalized")
     report["inference_metrics"] = inference_metrics
     report["quality_diagnostics"] = evaluate_report(report)
     report["calls_attempted"] = calls_used
