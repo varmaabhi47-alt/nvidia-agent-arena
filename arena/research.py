@@ -89,10 +89,42 @@ def deduplicate_papers(papers):
     return unique
 
 
+_QUERY_STOP = STOP | {
+    "whether", "techniques", "combined", "combine", "practical", "architecture",
+    "make", "long-running", "reliably", "recoverable", "crashes", "interruptions",
+    "partial", "failures", "without", "losing", "successful", "results", "corrupting",
+    "shared", "state", "exact", "last", "completed", "action", "mission", "research",
+    "question", "investigate", "investigation", "required", "deliverables", "priority",
+    "over", "number", "papers", "agents", "involved", "core", "can", "such", "using",
+    "allow", "allows", "system", "systems", "agent", "agents", "autonomous",
+}
+
+def build_research_query(task):
+    """Extract a compact domain query instead of searching the mission wrapper/title."""
+    value = str(task or "")
+    match = re.search(
+        r"Core research question(.*?)(?:Required investigation|Required deliverables|Acceptance rule:|Priority:)",
+        value, re.I | re.S,
+    )
+    if match:
+        value = match.group(1)
+    else:
+        value = re.sub(r"(?is)^.*?Mission:\s*", "", value, count=1)
+    value = re.sub(r"(?i)NVIDIA Agent Arena|Research Mission|Core research question", " ", value)
+    value = re.sub(r"[-*•]", " ", value)
+    terms = []
+    for token in re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", value.lower()):
+        if token not in _QUERY_STOP and token not in terms:
+            terms.append(token)
+        if len(terms) >= 18:
+            break
+    return " ".join(terms)[:220]
+
+
 def search_papers(task, per_source=5):
     """Return up to per_source records from each public source; failures are non-fatal."""
-    query = _clean(task, 220)
-    terms = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", query.lower()) if w not in STOP]
+    query = _clean(build_research_query(task), 220)
+    terms = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", query.lower()) if w not in _QUERY_STOP]
     if not query or len(set(terms)) < 2:
         return {"papers": [], "errors": ["No sufficiently specific domain terms were found; generic missions are skipped to avoid irrelevant paper matches."], "query_terms": terms}
 
@@ -204,10 +236,12 @@ def search_papers(task, per_source=5):
         title_terms = set(_tokens(paper.get("title", "")))
         abstract_terms = set(_tokens(paper.get("abstract", "")))
         overlap = query_terms & (title_terms | abstract_terms)
-        if len(overlap) < min(2, len(query_terms)):
+        title_overlap = query_terms & title_terms
+        abstract_overlap = query_terms & abstract_terms
+        minimum_overlap = max(3, min(5, int(len(query_terms) * 0.25 + 0.999)))
+        if len(overlap) < minimum_overlap or (not title_overlap and len(abstract_overlap) < minimum_overlap + 1):
             rejected_irrelevant += 1
             continue
-        title_overlap = query_terms & title_terms
         score = len(overlap) / max(1, len(query_terms)) + 0.2 * len(title_overlap) / max(1, len(query_terms))
         paper["search_relevance_score"] = round(score, 4)
         paper["search_relevance_terms"] = sorted(overlap)
@@ -234,7 +268,7 @@ def search_papers(task, per_source=5):
         "errors": errors,
         "query_terms": terms[:10],
         "rejected_irrelevant_results": rejected_irrelevant,
-        "relevance_filter": "minimum_two_query_term_overlap",
+        "relevance_filter": "minimum_three_to_five_query_term_overlap_plus_title_or_stronger_abstract_match",
         "arxiv_search_attempts": arxiv_attempts,
     }
 
