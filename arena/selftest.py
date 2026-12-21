@@ -26,5 +26,6 @@ def run_tests():
     print("PASS: agent-directed routing with shared transcript")
     print("PASS: no mandatory rounds or fixed speaking order")
     print("PASS: 50-call default and extended 100/200/500 ceilings")
-    print("PASS: direct mentions route to a specialist or the full team")\n    print("PASS: no artificial per-agent turn quota")
+    print("PASS: direct mentions route to a specialist or the full team")
+    print("PASS: no artificial per-agent turn quota")
     print("PASS: offline self-test (no NVIDIA API calls)")
