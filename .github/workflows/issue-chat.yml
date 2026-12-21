@@ -54,6 +54,7 @@ jobs:
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           NVIDIA_BASE_URL: https://integrate.api.nvidia.com/v1
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           python -m arena.cli selftest
           python -m arena.cli run "$(cat arena_task.txt)" --auto-model --max-calls 50 --max-tokens 500
@@ -87,6 +88,9 @@ jobs:
               '',
               research,
               researchErrors ? `Search notes: ${researchErrors}` : '',
+              '',
+              `Internet tool calls: ${report.internet_tools?.calls_used || 0} / ${report.internet_tools?.max_calls || 12}`,
+              '',
               '',
               '## Autonomous mission task board',
               '',
