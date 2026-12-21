@@ -168,6 +168,11 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         "Keep the message concise (45 words maximum), route to at most two specialists, "
         "and use empty arrays when no tool, task or assessment is justified. "
         "For mechanism_engineer, assess every supplied cross-field candidate separately, using its exact gap_id, source_reference, and method_reference. Return one structured transfer_assessment per candidate; never silently omit a candidate. If the evidence is insufficient, state that limitation in the assessment and use confidence unknown rather than inventing support. "
+        "For mechanism_engineer, each assessment contains ONLY gap_id, method_reference, mechanism, assumptions, target_domain_constraints, predicted_effect, confidence. "
+        "For first_principles_engineer, each assessment contains ONLY gap_id, method_reference, variables, governing_equations, derivation_steps, dimensional_consistency, boundary_conditions, confidence. "
+        "For verification_engineer, each assessment contains ONLY gap_id, method_reference, falsification_test, failure_criteria, prior_art_status, evidence_refs, confidence. "
+        "Other roles must return an empty transfer_assessments array. "
+        "Each role must complete its own assigned analysis; do not use a bare 'insufficient evidence' message as a substitute for the required structured contribution. "
         "For other roles, return zero or one assessment. "
         "Never invent sources, excerpts, equations, test results, implementation or consensus. "
         "Use exact [R#] citations. For every paper-based factual claim, add a separate line " 
@@ -233,7 +238,7 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         })
         raw = str((response or {}).get("text", "") or "").strip()
         parsed = _extract_json_object(raw) if raw else None
-        validated_payload, validation_errors = validate_agent_message(parsed) if isinstance(parsed, dict) else (
+        validated_payload, validation_errors = validate_agent_message(parsed, role=role) if isinstance(parsed, dict) else (
             None, [{"field": "root", "error": "Expected one complete JSON object"}]
         )
         if validated_payload is not None:
