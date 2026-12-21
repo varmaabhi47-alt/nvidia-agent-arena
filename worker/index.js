@@ -97,28 +97,8 @@ async function telegramWebhook(request, env) {
     return json({ ok: true });
   }
   try {
-    const dispatch = await fetch("https://api.github.com/repos/varmaabhi47-alt/nvidia-agent-arena/actions/workflows/telegram-agent.yml/dispatches", {
-      method: "POST",
-      headers: {
-        "Authorization": "Bearer " + env.ARENA_GITHUB_TOKEN,
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "Content-Type": "application/json",
-        "User-Agent": "NVIDIA-Agent-Arena-Telegram"
-      },
-      body: JSON.stringify({ ref: "main", inputs: { job_id: jobId } })
-    });
-    if (!dispatch.ok) throw new Error("GitHub dispatch failed: " + dispatch.status);
-    try {
-      await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendChatAction", {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat_id: message.chat.id, action: "typing" })
-      });
-    } catch {}
-  } catch {
-    await env.DB.prepare("UPDATE telegram_jobs SET status='failed' WHERE job_id=?").bind(jobId).run();
-    try { await telegramSend(env, message.chat.id, "I couldn't start the Arena runner. Check the GitHub token and workflow permissions."); } catch {}
-  }
+    await telegramSend(env, message.chat.id, "Mission queued. The Arena runner will pick it up shortly.");
+  } catch {}
   return json({ ok: true });
 }
 
@@ -127,6 +107,13 @@ async function telegramInternal(request, env, url) {
     return json({ error: "Unauthorized" }, 401);
   }
   if (!env.DB) return json({ error: "D1 is not configured." }, 503);
+  if (request.method === "GET" && url.pathname === "/internal/telegram/next") {
+    const row = await env.DB.prepare("SELECT job_id, task FROM telegram_jobs WHERE status='queued' ORDER BY created_at ASC LIMIT 1").first();
+    if (!row) return json({ job_id: null });
+    const claimed = await env.DB.prepare("UPDATE telegram_jobs SET status='running' WHERE job_id=? AND status='queued'").bind(row.job_id).run();
+    if (!claimed.meta || claimed.meta.changes !== 1) return json({ job_id: null });
+    return json({ job_id: row.job_id, task: row.task });
+  }
   if (request.method === "GET" && url.pathname === "/internal/telegram/job") {
     const jobId = url.searchParams.get("id") || "";
     if (!/^[0-9a-f-]{36}$/i.test(jobId)) return json({ error: "Invalid job ID." }, 400);
