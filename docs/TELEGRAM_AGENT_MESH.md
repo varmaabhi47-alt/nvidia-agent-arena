@@ -35,17 +35,26 @@ Set `AGENT_BOTS_JSON` as a Worker secret. It must be a JSON object keyed by the 
 }
 ```
 
-Repeat for all 13 roles. Never commit this JSON, paste tokens into issues, or send tokens in ChatGPT. Keep the existing `TELEGRAM_ALLOWED_USER_IDS`, `TELEGRAM_INTERNAL_SECRET`, `ARENA_GITHUB_TOKEN`, and D1 binding `DB`. Set `ARENA_RUNNER_REF=main` after merging this branch; while testing the feature branch, set it to `feature/telegram-agent-mesh`.
+Repeat for all 13 roles. Never commit this JSON, paste tokens into issues, or send tokens in ChatGPT.
+
+Worker configuration:
+- `NVIDIA_API_KEY` for personal one-to-one replies.
+- `TELEGRAM_ALLOWED_USER_IDS` with the Telegram numeric user IDs allowed to use the bots.
+- `TELEGRAM_INTERNAL_SECRET` shared with the GitHub Actions secret of the same name.
+- `ARENA_GITHUB_TOKEN` with permission to dispatch the `Arena Telegram Mission` workflow (Actions: write).
+- D1 binding `DB` pointing to the existing database.
+- Optional `CHAT_MODEL`; otherwise the Worker uses its existing default model.
+- `ARENA_RUNNER_REF` as a Worker variable. Set it to `feature/telegram-agent-mesh` while validating this branch; change it to the intended production ref only after validation.
 
 ## D1 migration and webhook registration
 
-Apply `worker/agent-comms-schema.sql` to the same D1 database bound as `DB`. Deploy the Worker, then run the existing Telegram workflow with `register_webhook=true` or POST `/internal/agents/register` with the internal bearer secret. Registration reports which bot webhooks were actually accepted.
+Apply `worker/agent-comms-schema.sql` to the same D1 database bound as `DB`. Add `NVIDIA_API_KEY` and `TELEGRAM_INTERNAL_SECRET` as GitHub Actions secrets as well. Deploy the Worker, then run the Telegram workflow with `register_webhook=true` or POST `/internal/agents/register` with the internal bearer secret. Registration reports which bot webhooks were actually accepted.
 
 Each bot uses `https://<worker-host>/telegram/agent/<role-slug>`. The endpoint checks the per-bot Telegram secret header and the existing user allowlist. Agent jobs are serialized using the existing queue; they do not add another always-on server.
 
 ## User experience and collaboration
 
-- DM any bot after pressing Start for a persistent one-to-one chat with that specialist. Plain messages use one NVIDIA response and do not wake the full swarm. Use `/mission your task` to launch the full 13-agent Arena.
+- DM any bot after pressing Start for a persistent one-to-one chat with that specialist. Plain messages use one NVIDIA response and do not wake the full swarm. Use `/clear` to erase that specialist chat history. Use `/mission your task` to launch the full 13-agent Arena.
 - The normal Arena coordinator and specialist routing still run; agents can address one another through the existing `to` protocol.
 - Each contribution is persisted in `agent_messages` and mirrored by the sending agent's bot.
 - The final answer is delivered by the bot selected for the user's private chat.
