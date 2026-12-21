@@ -27,15 +27,51 @@ async function sameSecret(a, b) {
 }
 
 
-async function telegramSend(env, chatId, text) {
+async function telegramApi(env, method, payload) {
   if (!env.TELEGRAM_BOT_TOKEN) throw new Error("Telegram bot is not configured.");
-  const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text: String(text).slice(0, 4000), disable_web_page_preview: true })
+  const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/" + method, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload)
   });
-  if (!response.ok) throw new Error("Telegram delivery failed: " + response.status);
-  return response.json();
+  const result = await response.json();
+  if (!response.ok || !result.ok) throw new Error("Telegram " + method + " failed: " + (result.description || response.status));
+  return result.result;
+}
+async function telegramSend(env, chatId, text, threadId = null) {
+  const payload = { chat_id: chatId, text: String(text).slice(0, 4000), disable_web_page_preview: true };
+  if (Number.isSafeInteger(threadId) && threadId > 0) payload.message_thread_id = threadId;
+  return telegramApi(env, "sendMessage", payload);
+}
+const ARENA_TOPICS = [
+  ["fast_chat","Fast Chat"],["team","Full Research Team"],
+  ["mission_control","Mission Control"],["first_principles","First Principles Team"],
+  ["engineering","Engineering Team"],["operations","Operations Team"],
+  ["test_reliability","Test & Reliability Team"],["adversarial","Adversarial Team"],
+  ["mission_commander","Mission Commander"],["chief_engineer","Chief Engineer"],
+  ["requirements_challenger","Requirements Challenger"],["first_principles_engineer","First-Principles Engineer"],
+  ["science_intelligence","Science Intelligence"],["mechanism_engineer","Mechanism Engineer"],
+  ["systems_architect","Systems Architect"],["solution_designer","Solution Designer"],
+  ["process_engineer","Process Engineer"],["test_engineer","Test Engineer"],
+  ["verification_engineer","Verification Engineer"],["red_team","Red Team"],
+  ["integration_synthesizer","Integration Synthesizer"]
+];
+async function setupPrivateTopics(env, chatId) {
+  const me = await telegramApi(env, "getMe", {});
+  if (!me.has_topics_enabled) {
+    return { enabled: false, message: "Private topics are not enabled for this bot yet. Open @BotFather → select this bot → Bot Settings → Threads/Topics → enable topic mode, then send /setup_topics again." };
+  }
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS arena_topics (chat_id TEXT NOT NULL, slug TEXT NOT NULL, thread_id INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY(chat_id, slug), UNIQUE(chat_id, thread_id))").run();
+  const links = [];
+  for (const [slug, name] of ARENA_TOPICS) {
+    let row = await env.DB.prepare("SELECT thread_id FROM arena_topics WHERE chat_id=? AND slug=?").bind(String(chatId), slug).first();
+    if (!row) {
+      const topic = await telegramApi(env, "createForumTopic", { chat_id: chatId, name });
+      const threadId = topic.message_thread_id;
+      await env.DB.prepare("INSERT OR IGNORE INTO arena_topics(chat_id,slug,thread_id,name) VALUES(?,?,?,?)").bind(String(chatId), slug, threadId, name).run();
+      row = { thread_id: threadId };
+    }
+    links.push({ slug, name, thread_id: row.thread_id });
+  }
+  return { enabled: true, topics: links, username: me.username || "" };
 }
 
 async function triggerTelegramRunner(env) {
@@ -74,9 +110,9 @@ function isResearchMission(text) {
     || /\\b(step[- ]by[- ]step plan|full project|complete project|end[- ]to[- ]end)\\b/i.test(t);
 }
 
-async function telegramFastReply(env, chatId, userText) {
+async function telegramFastReply(env, chatId, userText, threadId = null) {
   if (!env.NVIDIA_API_KEY) {
-    await telegramSend(env, chatId, "Fast chat is not configured right now. Please try again later.");
+    await telegramSend(env, chatId, "Fast chat is not configured right now. Please try again later.", threadId);
     return;
   }
   const response = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
@@ -95,16 +131,16 @@ async function telegramFastReply(env, chatId, userText) {
   });
   if (!response.ok) {
     const detail = (await response.text()).slice(0, 500);
-    await telegramSend(env, chatId, "Fast chat couldn't reach NVIDIA (" + response.status + "). " + detail);
+    await telegramSend(env, chatId, "Fast chat couldn't reach NVIDIA (" + response.status + "). " + detail, threadId);
     return;
   }
   const data = await response.json();
   const answer = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
   if (typeof answer !== "string" || !answer.trim()) {
-    await telegramSend(env, chatId, "Fast chat returned an empty response. Please try again.");
+    await telegramSend(env, chatId, "Fast chat returned an empty response. Please try again.", threadId);
     return;
   }
-  await telegramSend(env, chatId, answer.trim());
+  await telegramSend(env, chatId, answer.trim(), threadId);
 }
 
 async function telegramWebhook(request, env) {
@@ -121,6 +157,7 @@ async function telegramWebhook(request, env) {
   if (message.chat.type !== "private") return json({ ok: true });
   const userId = String(message.from.id);
   const text = message.text.trim();
+  const threadId = message.is_topic_message && Number.isSafeInteger(message.message_thread_id) ? message.message_thread_id : null;
   if (!text) return json({ ok: true });
   if (text === "/whoami") {
     try { await telegramSend(env, message.chat.id, "Your Telegram user ID: " + userId + "\nAdd this number to TELEGRAM_ALLOWED_USER_IDS in your Cloudflare Worker settings."); } catch {}
@@ -141,22 +178,49 @@ async function telegramWebhook(request, env) {
     return json({ ok: true, conversational: true });
   }
   if (/^\/(?:start|help)(?:@\w+)?$/i.test(text.trim())) {
-    try {
-      await telegramSend(env, message.chat.id,
-        "NVIDIA Agent Arena is connected. Send a task to start a mission.\n\nUse @team for the full specialist team, or @red_team / @engineering to target specialists. Ordinary messages go to Mission Commander.\n\nMissions are queued one at a time. Current implementation uses a 16-call ceiling.");
-    } catch {}
+    try { await telegramSend(env, message.chat.id, "NVIDIA Agent Arena is connected.\n\n/setup_topics creates separate private conversations for Fast Chat, all agents, and each team (enable Topics for the bot in @BotFather first).\n\nInside a topic, messages go to that agent/team. Prefix a message with @team to launch a full mission. Missions are queued one at a time; max 16 NVIDIA calls."); } catch {}
     return json({ ok: true });
+  }
+  if (/^\/setup_topics(?:@\w+)?$/i.test(text)) {
+    if (!allowed.includes(userId)) {
+      try { await telegramSend(env, message.chat.id, "This Arena bot is private."); } catch {}
+      return json({ ok: true });
+    }
+    try {
+      const setup = await setupPrivateTopics(env, message.chat.id);
+      if (!setup.enabled) await telegramSend(env, message.chat.id, setup.message);
+      else {
+        const lines = setup.topics.map(t => t.name + ": https://t.me/" + setup.username + "/" + t.thread_id);
+        await telegramSend(env, message.chat.id, "Arena topics created. Open a topic to talk directly to that agent or team.\n\n" + lines.join("\n"));
+      }
+    } catch (e) {
+      try { await telegramSend(env, message.chat.id, "Topic setup failed: " + String(e.message || e).slice(0, 500)); } catch {}
+    }
+    return json({ ok: true, setup_topics: true });
   }
   if (text.length > 5000) {
     try { await telegramSend(env, message.chat.id, "Please keep each mission under 5,000 characters."); } catch {}
     return json({ ok: true });
   }
-  if (!isResearchMission(text)) {
-    try {
-      await telegramFastReply(env, message.chat.id, text);
-    } catch {
-      try { await telegramSend(env, message.chat.id, "Fast chat failed unexpectedly. Please retry, or prefix a substantial task with @team to launch the research mission."); } catch {}
+  let routedText = text;
+  let topicSlug = null;
+  if (threadId !== null) {
+    const topic = await env.DB.prepare("SELECT slug FROM arena_topics WHERE chat_id=? AND thread_id=?").bind(String(message.chat.id), threadId).first();
+    if (!topic) {
+      try { await telegramSend(env, message.chat.id, "This topic is not registered with Arena. Run /setup_topics in the main chat."); } catch {}
+      return json({ ok: true, unknown_topic: true });
     }
+    topicSlug = topic.slug;
+    if (topicSlug === "fast_chat") {
+      try { await telegramFastReply(env, message.chat.id, text, threadId); } catch { try { await telegramSend(env, message.chat.id, "Fast chat failed. Please retry.", threadId); } catch {} }
+      return json({ ok: true, mode: "fast_chat" });
+    }
+    if (topicSlug !== "team") routedText = "@" + topicSlug + " " + text;
+    else if (!/^@team\b/i.test(text)) routedText = "@team " + text;
+  }
+  if (!isResearchMission(routedText)) {
+    try { await telegramFastReply(env, message.chat.id, text, threadId); }
+    catch { try { await telegramSend(env, message.chat.id, "Fast chat failed unexpectedly. Please retry, or prefix a substantial task with @team.", threadId); } catch {} }
     return json({ ok: true, mode: "fast_chat" });
   }
   if (!env.DB) return json({ error: "Cloudflare D1 binding DB is missing." }, 503);
@@ -184,7 +248,7 @@ async function telegramWebhook(request, env) {
     const inserted = await env.DB.prepare(
       "INSERT INTO telegram_jobs (job_id, update_id, chat_id, user_id, task, status, created_at) " +
       "SELECT ?, ?, ?, ?, ?, 'queued', ? WHERE (SELECT COUNT(*) FROM telegram_jobs WHERE status IN ('queued','running')) = 0"
-    ).bind(jobId, updateId, String(message.chat.id), userId, text, Date.now()).run();
+    ).bind(jobId, updateId, String(message.chat.id), userId, routedText, Date.now()).run();
     if (!inserted.meta || inserted.meta.changes !== 1) {
       await telegramSend(env, message.chat.id, "Arena is busy with another mission. Please try again when its current mission finishes.");
       return json({ ok: true });
@@ -195,6 +259,9 @@ async function telegramWebhook(request, env) {
     try { await telegramSend(env, message.chat.id, "I couldn't queue that mission. Please try again shortly."); } catch {}
     return json({ ok: true });
   }
+  // Keep the originating topic so the completed mission replies in the same conversation.
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS arena_job_topics (job_id TEXT PRIMARY KEY, thread_id INTEGER)").run();
+  await env.DB.prepare("INSERT OR REPLACE INTO arena_job_topics(job_id,thread_id) VALUES(?,?)").bind(jobId, threadId).run();
   // Trigger the full GitHub Actions runner immediately and report actionable failures.
   const trigger = await triggerTelegramRunner(env);
   try {
@@ -246,7 +313,8 @@ async function telegramInternal(request, env, url) {
     const row = await env.DB.prepare("SELECT chat_id, status FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
     if (!row || row.status !== "running") return json({ error: "Job not active." }, 404);
     try {
-      await telegramSend(env, row.chat_id, reply);
+      const topic = await env.DB.prepare("SELECT thread_id FROM arena_job_topics WHERE job_id=?").bind(jobId).first();
+      await telegramSend(env, row.chat_id, reply, topic && topic.thread_id);
       await env.DB.prepare("UPDATE telegram_jobs SET status='completed', finished_at=? WHERE job_id=?").bind(Date.now(), jobId).run();
       return json({ ok: true });
     } catch {
