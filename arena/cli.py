@@ -50,8 +50,8 @@ def main():
     elif not all(cfg.models.get(role) for role in ROLES) or not cfg.models.get("judge"):
         sys.exit("Set all AGENT_MODEL_* values or use --auto-model.")
 
-    from .engine import execute
-    report = execute(client, args.task, cfg.models, args.max_calls, args.max_tokens)
+    from .orchestration import execute_with_graph
+    report = execute_with_graph(client, args.task, cfg.models, args.max_calls, args.max_tokens)
     print("\n=== LIVE RESEARCH TEAM CONVERSATION ===\n")
     for message in report["conversation"]:
         print(f"\n--- MESSAGE {message['sequence']} | {message['from'].upper()} -> {message['to']} [{message['status']}] ---\n")
