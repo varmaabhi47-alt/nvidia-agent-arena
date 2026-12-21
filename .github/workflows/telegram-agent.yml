@@ -161,7 +161,7 @@ jobs:
                   summary = (final.get("text") or "").strip()
                   if final.get("status") != "ok" or not summary:
                       detail = str(final.get("error") or "Coordinator returned an empty synthesis.")[:900]
-                      answer = "The research agents ran, but the final synthesis failed: " + detail + "\\n\\nCheck the linked GitHub Actions run for full diagnostics."
+                      answer = "The research agents ran, but the final synthesis failed: " + detail + "\n\nCheck the linked GitHub Actions run for full diagnostics."
                       send({"job_id": job_id, "text": answer[:3900]})
                       raise RuntimeError("Final synthesis failed: " + detail)
                   papers = report.get("research", {}).get("papers", [])[:4]
