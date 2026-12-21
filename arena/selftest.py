@@ -1,7 +1,7 @@
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
 from .research import format_research_context, retrieve_abstract_passages
-from .evidence import audit_citation_evidence
+from .evidence import audit_citation_evidence\nfrom .evaluation import audit_metric_claims, evaluate_report
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
 from .client import NvidiaClient
@@ -57,6 +57,29 @@ def test_verbatim_citation_evidence_audit():
 
 
 
+def test_report_quality_gates():
+    base = {
+        "coordination": {"directly_addressed": ["science_intelligence", "red_team"]},
+        "conversation": [
+            {"from": "science_intelligence", "status": "ok", "text": "Evidence [R1]: \\"A robust method improves retrieval accuracy under distribution shift.\\""},
+            {"from": "red_team", "status": "error", "text": "Could not complete."},
+        ],
+        "research": {"papers": [{"abstract": "A robust method improves retrieval accuracy under distribution shift."}]},
+        "final_summary": {"status": "ok", "text": "The proposed system targets 95% accuracy; this is a target, not a measured result."},
+        "task_board": [], "limits": {"max_calls": 16}, "calls_attempted": 2,
+        "internet_tools": {"calls_used": 0, "max_calls": 12},
+    }
+    report = evaluate_report(base)
+    assert not report["checks"]["agent_participation"]["passed"]
+    assert report["checks"]["agent_participation"]["missing_or_failed_agents"] == ["red_team"]
+    assert report["checks"]["unverified_metric_claims"]["passed"]
+    base["final_summary"]["text"] = "The system achieves 95% accuracy."
+    metric_audit = audit_metric_claims(base)
+    assert not metric_audit["passed"] and "95% accuracy" in metric_audit["flagged_claims"][0]
+    base["final_summary"]["text"] = "The system targets 95% accuracy; this is not measured."
+    assert audit_metric_claims(base)["passed"]
+
+
 def test_ranked_abstract_passage_retrieval():
     papers = [
         {"title": "A", "abstract": "Neural retrieval improves document ranking. This paper studies image compression methods."},
@@ -75,7 +98,7 @@ def test_ranked_abstract_passage_retrieval():
 def run_tests():
     test_nvidia_client_single_budgeted_call()
     test_verbatim_citation_evidence_audit()
-    test_ranked_abstract_passage_retrieval()
+    test_ranked_abstract_passage_retrieval()\n    test_report_quality_gates()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -167,7 +190,7 @@ def run_tests():
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
     print("PASS: cited paper excerpts must match retrieved abstract text exactly")
-    print("PASS: ranked abstract passage retrieval is deterministic and source-linked")
+    print("PASS: ranked abstract passage retrieval is deterministic and source-linked")\n    print("PASS: report quality gates detect missing agent contributions and unqualified metric claims")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
     print("PASS: full specialist swarm starts by default with reserved synthesis recovery")
