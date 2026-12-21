@@ -26,6 +26,15 @@ def required_specialists(task):
     return []
 
 
+def order_initial_agents(task, initial_roles):
+    roles = list(dict.fromkeys(initial_roles))
+    if "mission_commander" not in roles or not is_implementation_task(task):
+        return roles
+    reserved = required_specialists(task)
+    priority = ["mission_commander", *reserved]
+    return priority + [role for role in roles if role not in priority]
+
+
 def resolve_initial_agents(task):
     latest = task.rsplit("LATEST USER MESSAGE:", 1)[-1] if "LATEST USER MESSAGE:" in task else task
     if re.search(r"@team\b", latest, re.I):
@@ -129,7 +138,8 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         },
     }
 
-    pending = deque((role, None) for role in resolve_initial_agents(task))
+    initial_roles = order_initial_agents(task, resolve_initial_agents(task))
+    pending = deque((role, None) for role in initial_roles)
     queued = {role for role, _ in pending}
     report["coordination"]["directly_addressed"] = [role for role, _ in pending]
     turns_by_agent = {role: 0 for role in ROLES}
