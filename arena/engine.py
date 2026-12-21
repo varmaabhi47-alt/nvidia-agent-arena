@@ -10,6 +10,7 @@ from .research import (build_research_query, search_papers, fetch_open_access_fu
 from .internet import execute_tool_call, TOOL_CATALOG
 from .evaluation import evaluate_report, enforce_evidence_first_summary
 from .evidence import append_verbatim_source_excerpts, build_shared_evidence_context
+from .contracts import merge_assessment_contributions
 
 
 ACTIVE_ROLES = tuple(role for role in ROLES if role != "integration_synthesizer")
@@ -520,6 +521,20 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
             result["to"] = []
             result["tasks"] = []
             result["tool_calls"] = []
+        if status == "ok" and isinstance(task_id, str) and task_id.startswith("transfer-assessment-recovery:"):
+            _, expected_gap, expected_method = task_id.split(":", 2)
+            matching = [
+                item for item in result.get("transfer_assessments", [])
+                if isinstance(item, dict) and item.get("gap_id") == expected_gap
+                and item.get("method_reference") == expected_method
+            ]
+            if not matching:
+                status = "error"
+                result["message"] = "Assigned transfer-assessment task incomplete: no role-scoped structured assessment was returned."
+                result["quality_flags"] = ["assessment_task_not_completed"]
+                result["to"] = []
+                result["tasks"] = []
+                result["tool_calls"] = []
         sequence = len(report["conversation"]) + 1
         tool_requests = result.get("tool_calls", []) if status == "ok" else []
         tool_requests = tool_requests[:2] if isinstance(tool_requests, list) else []
@@ -559,15 +574,14 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
         # identified but the mechanism engineer omitted one or more structured assessments.
         if role == "mechanism_engineer" and turns_by_agent[role] < 2 and role not in queued:
             candidates = report["research"].get("cross_field_candidates", [])
-            assessed = {
+            completed = {
                 (item.get("gap_id"), item.get("method_reference"))
-                for message in report["conversation"]
-                for item in message.get("transfer_assessments", [])
-                if isinstance(item, dict)
+                for item in merge_assessment_contributions(report["conversation"])
+                if item.get("complete")
             }
             missing_candidates = [
                 item for item in candidates
-                if (item.get("gap_id"), item.get("method_reference")) not in assessed
+                if (item.get("gap_id"), item.get("method_reference")) not in completed
             ]
             if missing_candidates:
                 report["coordination"]["transfer_assessment_recovery_candidates"] = [
@@ -711,6 +725,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
         "matches": calls_used == inference_metrics["requests_attempted"],
         "hard_limit": max_calls,
     }
+    report["assessment_completion"] = merge_assessment_contributions(report["conversation"])
     report["quality_diagnostics"] = evaluate_report(report)
     report["duration_seconds"] = round(time.perf_counter() - started, 3)
     report["finished_at"] = datetime.now(timezone.utc).isoformat()
