@@ -71,6 +71,10 @@ jobs:
               `### ${m.from} → ${Array.isArray(m.to) ? m.to.join(', ') : m.to}${m.division ? ` · ${m.division}` : ''}\n\n${m.text}`
             ).join('\n\n');
             const summary = report.final_summary?.text || report.final_summary?.error || 'No mission review was produced.';
+            const research = (report.research?.papers || []).map((p, i) =>
+              `- [R${i + 1}] [${p.title}](${p.url}) · ${p.source} · ${p.year || 'year unknown'}${p.authors?.length ? ' · ' + p.authors.join(', ') : ''}`
+            ).join('\n') || 'No paper records retrieved.';
+            const researchErrors = (report.research?.errors || []).join('; ');
             const taskBoard = (report.task_board || []).map(t =>
               `- **${t.id} · ${t.priority} · ${t.owner}** — ${t.title} [${t.status}]\n  Acceptance: ${t.acceptance_criteria}`
             ).join('\n') || 'No additional work packages were proposed.';
@@ -78,6 +82,11 @@ jobs:
               '## NVIDIA Agent Arena — engineering organization',
               '',
               messages,
+              '',
+              '## Retrieved research papers',
+              '',
+              research,
+              researchErrors ? `Search notes: ${researchErrors}` : '',
               '',
               '## Autonomous mission task board',
               '',
