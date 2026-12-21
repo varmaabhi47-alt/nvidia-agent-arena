@@ -357,7 +357,7 @@ def test_scholarly_search_uses_bounded_provider_fallbacks():
     }]}}).encode()
     # OpenAlex and Semantic Scholar are empty; Crossref succeeds on its first focused query.
     with patch.object(research, "_get", side_effect=[
-        empty, crossref_hit, empty,
+        empty, empty, empty, crossref_hit, empty, empty, empty,
         b'<feed xmlns="http://www.w3.org/2005/Atom"></feed>',
         b'<feed xmlns="http://www.w3.org/2005/Atom"></feed>',
         b'<feed xmlns="http://www.w3.org/2005/Atom"></feed>',
@@ -368,7 +368,7 @@ def test_scholarly_search_uses_bounded_provider_fallbacks():
             "Required investigation\nDo not search this boilerplate.",
             per_source=2,
         )
-    assert mocked.call_count == 6
+    assert mocked.call_count == 10
     assert result["papers"]
     assert result["papers"][0]["source"] == "Crossref"
     assert "durable" in result["query_terms"]
