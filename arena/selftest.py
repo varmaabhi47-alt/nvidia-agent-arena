@@ -195,13 +195,13 @@ def run_tests():
     assert len(legacy) == 1 and legacy[0]["owner"] == "red_team" and legacy[0]["priority"] == "normal"
     assert normalize_task_proposals([proposals[0]], "mission_commander", accepted) == []
     assert "default=1800" in open("arena/cli.py", encoding="utf-8").read()
-    safe_diff = "diff --git a/arena/example.py b/arena/example.py
+    safe_diff = """diff --git a/arena/example.py b/arena/example.py
 --- a/arena/example.py
 +++ b/arena/example.py
 @@ -1 +1 @@
 -old
 +new
-"
+"""
     assert validate_patch(safe_diff) == ["arena/example.py"]
     mismatched_diff_header = safe_diff.replace("diff --git a/arena/example.py b/arena/example.py", "diff --git a/../escape.py b/../escape.py")
     try:
