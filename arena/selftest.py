@@ -1,7 +1,7 @@
 import json
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
-from .research import (format_research_context, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context)
+from .research import (format_research_context, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
 from .evidence import audit_citation_evidence
 from .evaluation import audit_metric_claims, evaluate_report
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
@@ -136,6 +136,37 @@ def test_cross_field_transfer_triage():
     assert discover_cross_field_candidates(gaps, source, [followups[1]]) == []
 
 
+
+def test_transfer_prior_art_screen():
+    source = [{
+        "reference": "R1",
+        "title": "Clinical cancer diagnosis from patient records",
+        "abstract": "Clinical cancer diagnosis uses patient records. However, robust tumor detection remains challenging because clinical datasets are small."
+    }]
+    gap = extract_research_gaps(source)
+    method = {
+        "reference": "R2",
+        "title": "Robot control and sensor fusion for autonomous systems",
+        "abstract": "Robot control and sensor fusion offer robust models for small clinical datasets."
+    }
+    related = {
+        "reference": "R3",
+        "title": "Sensor fusion methods for clinical tumor detection",
+        "abstract": "Sensor fusion improves clinical tumor detection by combining noisy measurements."
+    }
+    candidate = discover_cross_field_candidates(gap, source, [method])
+    assert candidate
+    audit = audit_transfer_prior_art(candidate, gap, source + [method, related])
+    assert audit[0]["status"] == "possible_prior_art_found_in_retrieved_corpus"
+    assert audit[0]["possible_related_work"][0]["reference"] == "R3"
+    assert audit[0]["novelty_claim_allowed"] is False
+    rendered = format_transfer_prior_art_context(audit)
+    assert "does NOT establish novelty" in rendered
+    clean = audit_transfer_prior_art(candidate, gap, source + [method])
+    assert clean[0]["status"] == "no_lexical_prior_art_match_in_retrieved_corpus"
+    assert clean[0]["scope"] == "retrieved_corpus_only_not_exhaustive"
+
+
 def test_quality_benchmark_fixture():
     with open("eval/quality_benchmark.jsonl", encoding="utf-8") as handle:
         cases = [json.loads(line) for line in handle if line.strip()]
@@ -168,6 +199,7 @@ def run_tests():
     test_quality_benchmark_fixture()
     test_gap_driven_research_planning()
     test_cross_field_transfer_triage()
+    test_transfer_prior_art_screen()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
