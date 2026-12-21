@@ -27,6 +27,10 @@ TOOL_CATALOG = {
     "search_huggingface_datasets": "Find public Hugging Face datasets. Args: query.",
     "search_github_repositories": "Find public GitHub repositories. Args: query.",
     "search_github_code": "Search code in public GitHub repositories (requires the workflow token). Args: query, optional repo='owner/name'.",
+    "search_semantic_scholar": "Search scholarly papers and abstracts. Args: query.",
+    "search_zenodo": "Search public research datasets, software, and records. Args: query.",
+    "search_stackoverflow": "Search public Stack Overflow questions for engineering troubleshooting. Args: query.",
+    "search_scholarly_papers": "Search arXiv and OpenAlex for scholarly papers. Args: query.",
 }
 
 class _RedirectGuard(urllib.request.HTTPRedirectHandler):
@@ -227,12 +231,66 @@ def search_github_code(args):
         for x in data.get("items", [])
     ]}
 
+
+def search_semantic_scholar(args):
+    query = _query(args)
+    url = "https://api.semanticscholar.org/graph/v1/paper/search?" + urllib.parse.urlencode({
+        "query": query, "limit": 5, "fields": "title,year,authors,abstract,url,externalIds"
+    })
+    raw, _ = _get(url)
+    data = json.loads(raw)
+    return {"query": query, "results": [
+        {"title": _text(x.get("title"), 300), "year": x.get("year"),
+         "authors": [_text(a.get("name"), 100) for a in x.get("authors", [])[:4]],
+         "abstract": _text(x.get("abstract"), 1400), "url": x.get("url"),
+         "doi": (x.get("externalIds") or {}).get("DOI")}
+        for x in data.get("data", [])
+    ]}
+
+def search_zenodo(args):
+    query = _query(args)
+    url = "https://zenodo.org/api/records?" + urllib.parse.urlencode({"q": query, "size": 5})
+    raw, _ = _get(url)
+    data = json.loads(raw)
+    results = []
+    for x in data.get("hits", {}).get("hits", []):
+        meta = x.get("metadata", {})
+        results.append({
+            "title": _text(meta.get("title"), 300), "description": _text(meta.get("description"), 900),
+            "creators": [_text(a.get("name"), 100) for a in meta.get("creators", [])[:4]],
+            "publication_date": meta.get("publication_date"), "doi": meta.get("doi"),
+            "url": x.get("links", {}).get("html")
+        })
+    return {"query": query, "results": results}
+
+def search_stackoverflow(args):
+    query = _query(args)
+    url = "https://api.stackexchange.com/2.3/search/advanced?" + urllib.parse.urlencode({
+        "site": "stackoverflow", "q": query, "pagesize": 5, "order": "desc", "sort": "relevance",
+        "filter": "default"
+    })
+    raw, _ = _get(url)
+    data = json.loads(raw)
+    return {"query": query, "results": [
+        {"title": _text(x.get("title"), 240), "score": x.get("score"),
+         "answer_count": x.get("answer_count"), "is_answered": x.get("is_answered"),
+         "url": x.get("link")}
+        for x in data.get("items", [])
+    ], "quota_remaining": data.get("quota_remaining")}
+
+def search_scholarly_papers(args):
+    from .research import search_papers
+    result = search_papers(_query(args), per_source=5)
+    return result
+
 TOOL_FUNCTIONS = {
     "web_search": web_search, "fetch_url": fetch_url, "search_wikipedia": search_wikipedia,
     "search_crossref": search_crossref, "search_europe_pmc": search_europe_pmc,
     "search_huggingface_models": search_huggingface_models,
     "search_huggingface_datasets": search_huggingface_datasets,
     "search_github_repositories": search_github_repositories, "search_github_code": search_github_code,
+    "search_semantic_scholar": search_semantic_scholar, "search_zenodo": search_zenodo,
+    "search_stackoverflow": search_stackoverflow, "search_scholarly_papers": search_scholarly_papers,
 }
 
 def execute_tool_call(call):
