@@ -56,7 +56,7 @@ Each bot uses `https://<worker-host>/telegram/agent/<role-slug>`. The endpoint c
 
 - DM any bot after pressing Start for a persistent one-to-one chat with that specialist. Plain messages use one NVIDIA response and do not wake the full swarm. Use `/clear` to erase that specialist chat history, `/status` to inspect all 13 agents' presence, and `/mission your task` to launch the full 13-agent Arena.
 - The normal Arena coordinator and specialist routing still run; agents can address one another through the existing `to` protocol.
-- Each contribution is persisted in `agent_messages` and mirrored by the sending agent's bot.
+- Each contribution is persisted in `agent_messages` with a stable per-mission event ID. The Worker rejects duplicate event IDs, and the runner retries transient 429/5xx/network delivery failures with bounded exponential backoff before continuing.
 - The final answer is delivered by the bot selected for the user's private chat.
 - The 13 roles include the final-only Integration Synthesizer. It is available as a distinct identity but is not automatically selected as an initial worker.
 
