@@ -390,6 +390,8 @@ def test_ranked_abstract_passage_retrieval():
 
 
 def run_tests():
+    test_cross_source_paper_identity_deduplication()
+    test_arxiv_search_relaxes_once_when_strict_query_is_empty()
     test_nvidia_client_single_budgeted_call()
     test_pydantic_client_single_budgeted_call()
     test_verbatim_citation_evidence_audit()
