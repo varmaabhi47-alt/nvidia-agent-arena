@@ -235,7 +235,7 @@ def evaluate_report(report):
     final_text = str(report.get("final_summary", {}).get("text", ""))
     final_excerpt_count = sum(1 for item in evidence_audit.get("evidence_registry", [])
                               if item.get("author") == "integration_synthesizer")
-    final_citations = bool(re.search(r"\\[R\\d+\\]", final_text))
+    final_citations = bool(re.search(r"\[R\d+\]", final_text))
     checks["citation_excerpt_verification"] = {
         "passed": evidence_audit["passed"] and
                   (not evidence_required or evidence_audit["checked_excerpts"] > 0) and
