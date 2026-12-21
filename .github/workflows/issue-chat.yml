@@ -84,6 +84,7 @@ jobs:
               `- [R${i + 1}] [${p.title}](${p.url}) · ${p.source} · ${p.year || 'year unknown'}${p.authors?.length ? ' · ' + p.authors.join(', ') : ''}`
             ).join('\n') || 'No paper records retrieved.';
             const researchErrors = (report.research?.errors || []).join('; ');
+            const { owner, repo } = context.repo;
             const codeChanges = (report.code_change_proposals || []).map(p =>
               `- **${p.agent}** submitted a proposed diff (${(p.patch || '').length} characters). It was not applied to the main repository or merged.`
             ).join(String.fromCharCode(10)) || 'No code patch was proposed.';
