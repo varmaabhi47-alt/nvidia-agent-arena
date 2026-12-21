@@ -6,6 +6,13 @@ from collections import deque
 from datetime import datetime, timezone
 from .agents import ROLES, run_agent_turn, run_coordinator
 
+def resolve_initial_agents(task):
+    latest = task.rsplit("LATEST USER MESSAGE:", 1)[-1] if "LATEST USER MESSAGE:" in task else task
+    direct = [name for name in ROLES if re.search(r"@" + re.escape(name) + r"\\b", latest, re.I)]
+    if re.search(r"@team\\b", latest, re.I):
+        return list(ROLES)
+    return direct or ["lead_researcher"]
+
 def execute(client, task, models, max_calls=50, max_tokens=500):
     if max_calls not in (6, 10, 12, 16, 50, 100, 200, 500):
         raise ValueError("max_calls must be one of 6, 10, 12, 16, 50, 100, 200 or 500")
