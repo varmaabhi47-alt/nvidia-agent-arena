@@ -396,6 +396,7 @@ async function telegramInternal(request, env, url) {
       const agentJob = await env.DB.prepare("SELECT agent_slug FROM agent_job_meta WHERE job_id=?").bind(jobId).first();
       if (agentJob && agentJob.agent_slug) {
         await sendAgentMessage(env, agentJob.agent_slug, row.chat_id, reply);
+        await env.DB.prepare("UPDATE agent_presence SET status='idle', updated_at=? WHERE agent_id IN (SELECT from_agent FROM agent_messages WHERE job_id=? UNION SELECT to_agent FROM agent_messages WHERE job_id=? AND to_agent IS NOT NULL)").bind(Date.now(), jobId, jobId).run();
         await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'idle',?)").bind(agentJob.agent_slug, Date.now()).run();
       } else {
         await telegramSend(env, row.chat_id, reply, topic && topic.thread_id);
