@@ -685,9 +685,9 @@ def run_tests():
     assert call_budget_plan(20)["specialist_recovery_reserve"] == 5
     assert call_budget_plan(20)["hard_limit"] == 20
     focused_query = build_research_query(
-        "NVIDIA Agent Arena Research Mission\\nCore research question\\n"
+        "NVIDIA Agent Arena Research Mission\nCore research question\n"
         "Can distributed leases, fencing tokens, event sourcing and durable task queues "
-        "improve autonomous multi-agent recovery?\\nRequired investigation\\nIgnore this boilerplate."
+        "improve autonomous multi-agent recovery?\nRequired investigation\nIgnore this boilerplate."
     )
     assert "nvidia" not in focused_query and "arena" not in focused_query
     assert "distributed" in focused_query and "leases" in focused_query
