@@ -1,73 +1,73 @@
 import json
 import os
 import time
+from collections import deque
 from datetime import datetime, timezone
-from .agents import run_specialists, run_discussion, run_critic, run_judge
+from .agents import ROLES, run_agent_turn, run_coordinator
 
-def execute(client, task, models, max_calls=10, max_tokens=700):
-    if max_calls not in (6, 10):
-        raise ValueError("max_calls must be 6 (basic) or 10 (full team discussion)")
+def execute(client, task, models, max_calls=12, max_tokens=500):
+    if max_calls not in (6, 10, 12, 16):
+        raise ValueError("max_calls must be 6, 10, 12 or 16")
     started = time.perf_counter()
+    model = models.get("researcher") or next(iter(models.values()))
     report = {
         "task": task,
         "started_at": datetime.now(timezone.utc).isoformat(),
         "models": models,
         "limits": {"max_calls": max_calls, "max_tokens_per_call": max_tokens},
-        "stages": {},
         "conversation": [],
+        "coordination": {"style": "agent-directed, shared-transcript conversation", "turn_limit": max_calls - 1},
     }
 
-    drafts = run_specialists(client, task, models, max_tokens)
-    report["stages"]["specialists"] = drafts
-    for role, item in drafts.items():
-        report["conversation"].append({
-            "round": 1, "from": role, "to": "team", "status": item.get("status"),
-            "text": item.get("text", item.get("error", "")),
-        })
-    successes = sum(item.get("status") == "ok" for item in drafts.values())
-    calls_used = 4
-
-    discussion = {}
-    if max_calls >= 10 and successes:
-        discussion = run_discussion(client, task, drafts, models, max_tokens)
-        report["stages"]["discussion"] = discussion
-        for role, item in discussion.items():
-            report["conversation"].append({
-                "round": 2, "from": role, "to": "team", "status": item.get("status"),
-                "text": item.get("text", item.get("error", "")),
-            })
-        calls_used += 4
-    else:
-        report["stages"]["discussion"] = {"status": "skipped", "reason": "Use max_calls=10 for peer discussion"}
-
-    critique = {"status": "skipped"}
-    if calls_used < max_calls and successes:
+    # One opening message starts the conversation. From there, agents choose
+    # recipients; the queue is a routing mechanism, not a prescribed round.
+    pending = deque(["researcher"])
+    queued = {"researcher"}
+    turns_by_agent = {role: 0 for role in ROLES}
+    calls_used = 0
+    while pending and calls_used < max_calls - 1:
+        role = pending.popleft()
+        queued.discard(role)
+        if turns_by_agent[role] >= 3:
+            continue
+        turns_by_agent[role] += 1
         try:
-            critique = {"status": "ok", **run_critic(client, task, drafts, discussion, models["judge"], max_tokens)}
+            result = run_agent_turn(client, role, task, report["conversation"], models.get(role, model), max_tokens)
+            status = "ok"
         except Exception as exc:
-            critique = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
+            result = {"message": f"{type(exc).__name__}: {exc}", "to": [], "protocol_valid": False}
+            status = "error"
         calls_used += 1
-    report["stages"]["critic"] = critique
-    if critique.get("status") in ("ok", "error"):
+        recipients = result.get("to", [])
+        if "team" in recipients:
+            recipients = [name for name in ROLES if name != role]
+        recipients = [name for name in recipients if name in ROLES and name != role]
         report["conversation"].append({
-            "round": 3, "from": "critic", "to": "team", "status": critique.get("status"),
-            "text": critique.get("text", critique.get("error", "")),
+            "sequence": len(report["conversation"]) + 1,
+            "from": role,
+            "to": recipients if recipients else "conversation ended",
+            "status": status,
+            "text": result.get("message", ""),
+            "protocol_valid": result.get("protocol_valid", False),
+            "latency_seconds": result.get("latency_seconds"),
+            "model": result.get("model", models.get(role, model)),
         })
+        for recipient in recipients:
+            if turns_by_agent[recipient] < 3 and recipient not in queued:
+                pending.append(recipient)
+                queued.add(recipient)
 
-    final = {"status": "skipped", "reason": "Call cap reached or no specialist succeeded"}
-    if calls_used < max_calls and successes:
+    report["coordination"]["pending_recipients_at_limit"] = list(pending)
+    report["coordination"]["turns_by_agent"] = turns_by_agent
+    report["coordination"]["stop_reason"] = "agent discussion ended" if not pending else "call budget reached"
+    final = {"status": "skipped"}
+    if calls_used < max_calls:
         try:
-            final = {"status": "ok", **run_judge(client, task, drafts, discussion, critique, models["judge"], max_tokens)}
+            final = {"status": "ok", **run_coordinator(client, task, report["conversation"], models.get("judge", model), max_tokens)}
         except Exception as exc:
             final = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
         calls_used += 1
-    report["stages"]["final"] = final
-    if final.get("status") in ("ok", "error"):
-        report["conversation"].append({
-            "round": 4, "from": "judge", "to": "user", "status": final.get("status"),
-            "text": final.get("text", final.get("error", "")),
-        })
-
+    report["final_summary"] = final
     report["calls_attempted"] = calls_used
     report["duration_seconds"] = round(time.perf_counter() - started, 3)
     report["finished_at"] = datetime.now(timezone.utc).isoformat()
