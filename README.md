@@ -14,20 +14,21 @@ There are no prescribed rounds and no requirement that every agent speaks in eve
 - A single opening agent starts the shared conversation.
 - Each agent reads the transcript and chooses what to say and who should receive it.
 - Agents can address one peer, several peers, or the whole team; they can question, challenge, agree, add evidence requests, or stop.
-- The coordinator routes messages to their recipients. An agent may speak again if another agent addresses it, subject to a per-agent safety cap.
+- The coordinator routes messages to their recipients. An agent may speak again whenever it is addressed. The hard total-call ceiling prevents an endless conversation; there is no artificial per-agent turn quota.
 - The conversation ends when no agent has requested another response or the call budget is reached.
 - A coordinator then summarizes supported points, disagreements and unresolved questions. It does not impose consensus.
 
 This is an event-driven conversation simulation built from separate model API calls, not continuously running minds. The same automatically selected NVIDIA model is used for all roles; the role prompts differ.
 
 ## Call limits
-- **12 calls:** up to 11 agent messages plus coordinator summary.
-- **16 calls:** up to 15 agent messages plus coordinator summary.
-- **10 or 6 calls:** shorter conversations.
-- Token limit applies per call. NVIDIA rate limits and free-tier quotas vary.
+- **50 calls (default):** up to 49 agent messages plus coordinator summary.
+- **100 / 200 / 500 calls:** progressively larger hard ceilings for extended experiments.
+- **16 / 12 / 10 / 6 calls:** compact runs.
+- The configured number is a ceiling, not a target: the conversation ends early when no agent requests another response. A coordinator summary uses one call when budget remains.
+- Token limit applies per call. NVIDIA-hosted endpoint quotas and rate limits vary by model and account; these settings do not increase NVIDIA’s quota or guarantee that a run can consume the full ceiling.
 
 ## Safety and limitations
-- No paid-provider fallback, automatic billing, purchases, or background agent loop.
+- No paid-provider fallback, automatic billing, purchases, or background agent loop. The 500-call option is a hard application ceiling, not a promise of unlimited/free NVIDIA capacity; NVIDIA may reject requests when account or model limits are reached.
 - Agents do not browse the web or execute arbitrary tools.
 - The transcript records actual model responses and routing decisions.
 - The coordinator is not a truth oracle; treat outputs as hypotheses requiring verification.
@@ -41,5 +42,5 @@ Python 3.10+ and a NVIDIA API key are required.
 python -m pip install -r requirements.txt
 cp .env.example .env
 python -m arena.cli selftest
-python -m arena.cli run "Your research task" --auto-model --max-calls 12
+python -m arena.cli run "Your research task" --auto-model --max-calls 50
 ```
