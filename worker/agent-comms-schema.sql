@@ -2,9 +2,11 @@ CREATE TABLE IF NOT EXISTS agent_job_meta (
   job_id TEXT PRIMARY KEY,
   agent_slug TEXT NOT NULL,
   chat_id TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  telegram_update_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_agent_job_meta_slug ON agent_job_meta(agent_slug, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_job_meta_update ON agent_job_meta(agent_slug, telegram_update_id) WHERE telegram_update_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS agent_messages (
   message_id TEXT PRIMARY KEY,
