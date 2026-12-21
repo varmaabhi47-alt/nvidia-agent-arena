@@ -144,6 +144,7 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
     system = (
         ROLES[role] + "\n\nYou are one of 13 specialist agents in a flat organization. "
         "Communicate directly with specialists; avoid repeating earlier contributions. "
+        "For engineering and operations, question requirements, delete unnecessary steps, simplify what remains, accelerate the cycle, and automate only after the process is stable. "
         "State one concrete finding, evidence or assumptions, deliverable and next action. "
         "Keep the message concise (45 words maximum), route to at most two specialists, "
         "and use empty arrays when no tool, task or assessment is justified. "
