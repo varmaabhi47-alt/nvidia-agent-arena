@@ -169,7 +169,28 @@ def evaluate_report(report):
     transport_attempted = int(report.get("inference_metrics", {}).get("requests_attempted", calls_attempted) or 0)
     call_accounting_matches = calls_attempted == transport_attempted
 
+    source_acquisition = report.get("research", {}).get("mandatory_source_acquisition", {})
+    acquired_tool_results = [
+        item for item in tool_report.get("results", [])
+        if item.get("agent") == "research_acquisition_gate"
+        and item.get("tool") == "search_scholarly_papers"
+        and isinstance(item.get("result"), dict)
+        and bool(item.get("result", {}).get("papers") or item.get("result", {}).get("results"))
+    ]
+    indexed_sources = [
+        item for item in papers
+        if item.get("title") and item.get("url")
+        and (item.get("abstract") or item.get("open_access_pdf_url"))
+    ]
+    source_acquisition_passed = bool(acquired_tool_results or indexed_sources)
     checks = {
+        "research_source_acquisition": {
+            "passed": source_acquisition_passed,
+            "mandatory_tool": source_acquisition.get("tool", "missing"),
+            "tool_result_count": int(source_acquisition.get("result_count", 0) or 0),
+            "indexed_source_count": len(indexed_sources),
+            "error": source_acquisition.get("error"),
+        },
         "agent_protocol_validity": {
             "passed": total_agents == 0 or protocol_valid == total_agents,
             "valid": protocol_valid,
