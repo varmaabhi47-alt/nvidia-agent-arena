@@ -24,7 +24,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     # recipients; the queue is a routing mechanism, not a prescribed round.
     # Direct mentions let the user address one specialist or the whole team.
     direct = [name for name in ROLES if re.search(r"@" + re.escape(name) + r"\b", task, re.I)]
-    if re.search(r"@team\\b", task, re.I):
+    if re.search(r"@team\b", task, re.I):
         direct = list(ROLES)
     pending = deque(direct or ["lead_researcher"])
     queued = set(pending)
