@@ -2,7 +2,7 @@ name: Arena Telegram Mission
 
 on:
   push:
-    branches: [main]
+    branches: [main, integration/telegram-mesh-grounded-engine]
     paths:
       - ".github/workflows/telegram-agent.yml"
   schedule:
