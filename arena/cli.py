@@ -21,7 +21,7 @@ def main():
     commands.add_parser("models")
     run = commands.add_parser("run")
     run.add_argument("task")
-    run.add_argument("--max-calls", type=int, default=6)
+    run.add_argument("--max-calls", type=int, choices=(6, 10), default=10)
     run.add_argument("--max-tokens", type=int, default=500)
     run.add_argument("--auto-model", action="store_true", help="Choose an available chat model automatically")
     args = parser.parse_args()
@@ -48,14 +48,16 @@ def main():
         print("Automatically selected available model:", selected)
     elif not all(cfg.models.values()):
         sys.exit("Set all five AGENT_MODEL_* values or use --auto-model.")
+
     from .engine import execute
     report = execute(client, args.task, cfg.models, args.max_calls, args.max_tokens)
-    final = report["stages"]["final"]
-    print("\n=== FINAL ===\n")
-    print(final.get("text") or final.get("error") or final.get("reason"))
-    print("\nCalls attempted:", report["calls_attempted"])
+    print("\\n=== FULL TEAM TRANSCRIPT ===\\n")
+    for message in report["conversation"]:
+        print(f"\\n--- ROUND {message['round']} | {message['from'].upper()} -> {message['to'].upper()} [{message['status']}] ---\\n")
+        print(message["text"])
+    print("\\nCalls attempted:", report["calls_attempted"])
     print("Duration:", report["duration_seconds"], "seconds")
-    print("Report:", report["report_file"])
+    print("Full transcript/report:", report["report_file"])
 
 if __name__ == "__main__":
     main()
