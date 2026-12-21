@@ -165,7 +165,4 @@ def format_research_context(result):
                 f"[{item['passage_id']}] score={item['score']}: {item['text']}"
                 for item in paper_passages
             ))
-        else:
-            continue
-        )
     return "\n\n".join(blocks)
