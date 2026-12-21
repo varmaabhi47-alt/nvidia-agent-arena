@@ -394,7 +394,7 @@ def format_transfer_prior_art_context(audits):
                 f"method terms={', '.join(item['method_overlap'])}."
             )
         lines.append("  Required: run broader targeted prior-work searches before discussing novelty.")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def format_cross_field_context(candidates):
