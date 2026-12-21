@@ -157,7 +157,7 @@ Python 3.10+ and an NVIDIA API key are required.
 python -m pip install -r requirements.txt
 cp .env.example .env
 python -m arena.cli selftest
-python -m arena.cli run "Your mission" --auto-model --max-calls 50
+python -m arena.cli run "Your mission" --auto-model --client-backend pydantic_ai
 ```
 
 
