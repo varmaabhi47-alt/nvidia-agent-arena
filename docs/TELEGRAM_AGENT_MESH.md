@@ -45,6 +45,8 @@ Each bot uses `https://<worker-host>/telegram/agent/<role-slug>`. The endpoint c
 
 ## User experience and collaboration
 
+The Arena engine remains the source of truth for agent-to-agent reasoning: specialists share the mission transcript, and directed `to` recipients schedule targeted follow-up turns. D1 is the durable communication ledger and Telegram progress mirror. `/internal/agents/inbox` is an inspection endpoint, not a separate model-context transport. Execution remains sequential (concurrency 1); this is not a permanently running service.
+
 - DM any bot after pressing Start. That role becomes the initial specialist for the mission.
 - The normal Arena coordinator and specialist routing still run; agents can address one another through the existing `to` protocol.
 - Each contribution is persisted in `agent_messages` and mirrored by the sending agent's bot.
