@@ -25,7 +25,7 @@ def run_tests():
     assert "research_context" in inspect.signature(run_agent_turn).parameters
     assert "arXiv" in format_research_context({"papers":[{"title":"Example","source":"arXiv","url":"https://arxiv.org/abs/1234"}]})
     assert "OpenAlex" in open("arena/research.py", encoding="utf-8").read()
-    assert {"web_search", "fetch_url", "search_crossref", "search_europe_pmc", "search_github_repositories", "search_github_code", "search_huggingface_models", "search_huggingface_datasets", "search_wikipedia", "search_semantic_scholar", "search_zenodo", "search_stackoverflow", "search_scholarly_papers"} <= set(TOOL_CATALOG)
+    assert {"web_search", "fetch_url", "search_crossref", "search_europe_pmc", "search_github_repositories", "search_github_code", "search_huggingface_models", "search_huggingface_datasets", "search_wikipedia", "search_semantic_scholar", "search_zenodo", "search_stackoverflow", "search_scholarly_papers", "fetch_pdf", "fetch_github_file", "search_github_issues", "search_npm_packages"} <= set(TOOL_CATALOG)
     try:
         _validate_public_https("http://127.0.0.1/")
         raise AssertionError("HTTP and loopback URLs must be blocked")
