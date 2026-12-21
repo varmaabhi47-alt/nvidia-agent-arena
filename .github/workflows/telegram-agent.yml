@@ -108,6 +108,8 @@ jobs:
           NVIDIA_BASE_URL: https://integrate.api.nvidia.com/v1
           ARENA_WORKER_URL: https://nvidia-agent-arena-chat.varmaabhi47.workers.dev
           TELEGRAM_INTERNAL_SECRET: ${{ secrets.TELEGRAM_INTERNAL_SECRET }}
+          ARENA_MAX_CALLS: ${{ inputs.max_calls || '12' }}
+          ARENA_MAX_TOKENS: ${{ inputs.max_tokens || '500' }}
         run: |
           python -m arena.cli selftest
           python - <<'PY'
