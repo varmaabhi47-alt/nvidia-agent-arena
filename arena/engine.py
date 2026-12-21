@@ -363,6 +363,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                     client, task, report["conversation"], synthesis_model,
                     max_tokens=4096, task_board=report["task_board"],
                     research_context=research_context, reasoning_budget=768,
+                    internet_tool_usage=report["internet_tools"],
                 )),
                 "synthesis_mode": "nvidia",
             }
@@ -377,7 +378,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                             client, task, report["conversation"], synthesis_model,
                             max_tokens=3072, task_board=report["task_board"],
                             research_context=research_context, reasoning_budget=384,
-                            recovery=True,
+                            recovery=True, internet_tool_usage=report["internet_tools"],
                         )),
                         "synthesis_mode": "nvidia_recovery",
                         "first_attempt_error": str(first_error)[:400],
@@ -405,8 +406,9 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
 
     report["final_summary"] = final
     report["inference_metrics"] = inference_metrics
-    report["quality_diagnostics"] = evaluate_report(report)
+    # Populate authoritative counters before diagnostics consume the report.
     report["calls_attempted"] = calls_used
+    report["quality_diagnostics"] = evaluate_report(report)
     report["duration_seconds"] = round(time.perf_counter() - started, 3)
     report["finished_at"] = datetime.now(timezone.utc).isoformat()
     os.makedirs("runs", exist_ok=True)
