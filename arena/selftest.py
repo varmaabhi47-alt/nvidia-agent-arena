@@ -149,6 +149,8 @@ def test_json_extractor_handles_braces_inside_strings():
 ```"""
     assert _extract_json_object(raw) == {"message": "brace } inside string", "to": []}
     assert _extract_json_object('{"message":"truncated"') is None
+    assert _extract_json_object('{"message":"valid"} extra commentary') is None
+    assert _extract_json_object('prefix {"message":"valid"} suffix') is None
 
 
 def test_agent_protocol_rejects_truncated_json():
