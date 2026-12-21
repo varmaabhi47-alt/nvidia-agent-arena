@@ -8,28 +8,32 @@ import inspect
 from types import SimpleNamespace
 
 
-def test_nvidia_client_empty_retry():
+def test_nvidia_client_single_budgeted_call():
     class FakeCompletions:
         def __init__(self):
             self.calls = 0
+            self.kwargs = None
         def create(self, **kwargs):
             self.calls += 1
-            content = None if self.calls == 1 else "Recovered response"
-            message = SimpleNamespace(content=content, refusal=None)
+            self.kwargs = kwargs
+            message = SimpleNamespace(content="", refusal=None)
             return SimpleNamespace(
-                choices=[SimpleNamespace(message=message, finish_reason="stop")],
-                usage=SimpleNamespace(prompt_tokens=12, completion_tokens=0 if content is None else 4),
+                choices=[SimpleNamespace(message=message, finish_reason="length")],
+                usage=SimpleNamespace(prompt_tokens=12, completion_tokens=100),
             )
     fake = FakeCompletions()
     instance = NvidiaClient.__new__(NvidiaClient)
     instance.client = SimpleNamespace(chat=SimpleNamespace(completions=fake))
-    result = instance.chat("test-model", "system", "user", 100, 0.2)
-    assert result["text"] == "Recovered response"
-    assert result["retry_count"] == 1 and len(result["attempts"]) == 2
+    result = instance.chat("test-model", "system", "user", 1000, 0.2, reasoning_budget=200)
+    assert fake.calls == 1, "one client invocation must equal one NVIDIA API call"
+    assert result["finish_reason"] == "length"
+    assert len(result["attempts"]) == 1 and result["retry_count"] == 0
+    assert fake.kwargs["max_tokens"] == 1000
+    assert fake.kwargs["extra_body"]["reasoning_budget"] == 200
 
 
 def run_tests():
-    test_nvidia_client_empty_retry()
+    test_nvidia_client_single_budgeted_call()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -44,6 +48,7 @@ def run_tests():
     assert "question requirements" in open("arena/agents.py", encoding="utf-8").read()
     engine_source = open("arena/engine.py", encoding="utf-8").read()
     assert "task_board" in engine_source and "while pending" in engine_source
+    assert "max_calls - 2" in engine_source and "build_deterministic_synthesis" in engine_source
     assert inspect.signature(execute).parameters["max_calls"].default == 50
     assert "owned_tasks" in inspect.signature(run_agent_turn).parameters
     assert "research_context" in inspect.signature(run_agent_turn).parameters
@@ -64,6 +69,7 @@ def run_tests():
     assert resolve_initial_agents("LATEST USER MESSAGE: @red_team challenge this") == ["red_team"]
     assert resolve_initial_agents("@engineering build the smallest system") == DIVISIONS["engineering"]
     assert resolve_initial_agents("@team discuss this") == list(ACTIVE_ROLES)
+    assert resolve_initial_agents("Investigate this research problem") == list(ACTIVE_ROLES)
     assert "integration_synthesizer" not in ACTIVE_ROLES
     assert required_specialists("Implement a bug fix in the code") == ["solution_designer", "test_engineer", "verification_engineer", "red_team"]
     assert order_initial_agents("Implement a patch", ["mission_commander", *ACTIVE_ROLES[1:]])[:5] == ["mission_commander", "solution_designer", "test_engineer", "verification_engineer", "red_team"]
@@ -119,7 +125,8 @@ def run_tests():
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
-    print("PASS: bounded retry and diagnostics for empty NVIDIA completions")
+    print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
+    print("PASS: full specialist swarm starts by default with reserved synthesis recovery")
     print("PASS: offline self-test (no NVIDIA API calls)")
 
 
