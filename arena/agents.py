@@ -97,7 +97,8 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         result["protocol_valid"] = False
     return result
 
-def run_coordinator(client, task, conversation, model, max_tokens):
+def run_coordinator(client, task, conversation, model, max_tokens, task_board=None):
+    task_board = task_board or []
     transcript = "\n\n".join(
         f"[{m['from']} -> {m['to']}] ({m['status']})\n{m['text']}" for m in conversation
     )
@@ -108,6 +109,6 @@ def run_coordinator(client, task, conversation, model, max_tokens):
         "tests, operational bottlenecks, risks, disagreements, and next actions. "
         "Apply first-principles reasoning. Never manufacture consensus or claim unperformed work. "
         "Clearly label facts, inferences, proposals, and unresolved questions.",
-        f"TASK:\n{task}\n\nFULL ORGANIZATION TRANSCRIPT:\n{transcript}",
+        f"TASK:\n{task}\n\nAUTONOMOUS TASK BOARD:\n{json.dumps(task_board, ensure_ascii=False)}\n\nFULL ORGANIZATION TRANSCRIPT:\n{transcript}",
         max_tokens, 0.15,
     )
