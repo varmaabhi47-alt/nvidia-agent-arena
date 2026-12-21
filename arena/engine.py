@@ -187,6 +187,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500, resume_state=Non
         inference_metrics = resume_state["inference_metrics"]
         followup_roles = set(resume_state.get("followup_roles", []))
         inflight = resume_state.get("inflight")
+        replaying_inflight = bool(inflight and inflight.get("phase") == "agent")
         if inflight and inflight.get("phase") == "agent":
             role = inflight["role"]
             turns_by_agent[role] = max(0, turns_by_agent.get(role, 0) - 1)
@@ -216,6 +217,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500, resume_state=Non
         }
         followup_roles = set()
         inflight = None
+        replaying_inflight = False
 
     def persist_checkpoint(stage, active=None):
         if checkpoint_callback is None:
@@ -259,7 +261,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500, resume_state=Non
     followup_roles = set()
 
     # Reserve two requests for final synthesis plus one compact recovery attempt.
-    while pending and calls_used < max_calls - 2:
+    while pending and (calls_used < max_calls - 2 or (replaying_inflight and calls_used < max_calls - 1)):
         role, task_id = pending.popleft()
         queued.discard(role)
         if role in FINAL_ONLY_ROLES or turns_by_agent[role] >= 2 or (turns_by_agent[role] >= 1 and role not in followup_roles):
@@ -405,6 +407,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500, resume_state=Non
                 followup_roles.add(recipient)
 
         inflight = None
+        replaying_inflight = False
         persist_checkpoint("agent_turn_completed")
 
     report["coordination"]["pending_recipients_at_limit"] = [role for role, _ in pending]
@@ -419,6 +422,17 @@ def execute(client, task, models, max_calls=12, max_tokens=500, resume_state=Non
     final = {"status": "skipped"}
     if resume_state and resume_state.get("finalized"):
         final = resume_state["final_summary"]
+    elif (resume_state and resume_state.get("inflight") and
+          str(resume_state["inflight"].get("phase", "")).startswith("synthesis") and calls_used >= max_calls):
+        final = {
+            "status": "ok",
+            "text": build_deterministic_synthesis(
+                task, report["conversation"],
+                "The runner restarted after reserving the final synthesis call; the mission-wide NVIDIA call budget is exhausted.",
+            ),
+            "synthesis_mode": "evidence_preserving_fallback",
+            "synthesis_warning": "Recovered without exceeding the persisted mission call ceiling.",
+        }
     elif calls_used < max_calls:
         synthesis_model = models.get("judge", model)
         calls_used += 1
