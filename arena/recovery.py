@@ -4,8 +4,8 @@ import re
 def repair_search_query(value):
     if isinstance(value, dict):
         value = value.get("query") or value.get("question") or value.get("topic") or value.get("search_terms")
-    text = re.sub(r"\\s+", " ", str(value or "")).strip()
-    text = re.sub(r"^[\\W_]+|[\\W_]+$", "", text)
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    text = re.sub(r"^[\W_]+|[\W_]+$", "", text)
     return text[:240] if len(text) >= 3 else None
 
 def validate_mechanism_math(assessment):
