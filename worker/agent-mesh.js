@@ -146,6 +146,10 @@ export async function handleAgentWebhook(request,env,slug) {
   if(!message || !message.chat || !message.from || typeof message.text!=="string" || message.chat.type!=="private") return json({ok:true});
   const userId=String(message.from.id), chatId=String(message.chat.id), text=message.text.trim();
   if(!text) return json({ok:true});
+  if(text.length>5000) {
+    try{await api(config.token,"sendMessage",{chat_id:chatId,text:"Please keep each message under 5,000 characters."})}catch{}
+    return json({ok:true});
+  }
   const allowed=(env.TELEGRAM_ALLOWED_USER_IDS||"").split(",").map(x=>x.trim()).filter(Boolean);
   if(!allowed.includes(userId)) {
     try{await api(config.token,"sendMessage",{chat_id:chatId,text:"This private Agent Arena bot is not enabled for your Telegram account."})}catch{}
