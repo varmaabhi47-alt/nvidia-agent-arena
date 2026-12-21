@@ -1,0 +1,247 @@
+"""Bounded, read-only public internet and knowledge tools for Arena agents.
+
+All fetched material is untrusted input. No tool writes to remote services.
+"""
+import html
+import html.parser
+import ipaddress
+import json
+import os
+import re
+import socket
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+USER_AGENT = "NVIDIA-Agent-Arena/0.2 (read-only research)"
+MAX_BYTES = 1_000_000
+TIMEOUT = 12
+
+TOOL_CATALOG = {
+    "web_search": "Search the public web. Args: query.",
+    "fetch_url": "Read a public HTTPS page. Args: url.",
+    "search_wikipedia": "Search Wikipedia articles. Args: query.",
+    "search_crossref": "Find scholarly works and DOI metadata. Args: query.",
+    "search_europe_pmc": "Search biomedical/life-science literature. Args: query.",
+    "search_huggingface_models": "Find public Hugging Face models. Args: query.",
+    "search_huggingface_datasets": "Find public Hugging Face datasets. Args: query.",
+    "search_github_repositories": "Find public GitHub repositories. Args: query.",
+    "search_github_code": "Search code in public GitHub repositories (requires the workflow token). Args: query, optional repo='owner/name'.",
+}
+
+class _RedirectGuard(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_public_https(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+_OPENER = urllib.request.build_opener(_RedirectGuard())
+
+def _validate_public_https(url):
+    parsed = urllib.parse.urlparse(str(url))
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Only public HTTPS URLs are allowed.")
+    host = parsed.hostname.lower().rstrip(".")
+    if host in {"localhost", "metadata.google.internal"} or host.endswith((".localhost", ".local", ".internal")):
+        raise ValueError("Local and metadata hosts are blocked.")
+    try:
+        addresses = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError("Host lookup failed.") from exc
+    if not addresses:
+        raise ValueError("Host did not resolve.")
+    for address in addresses:
+        ip = ipaddress.ip_address(address[4][0])
+        if not ip.is_global:
+            raise ValueError("Private, loopback, link-local, and reserved addresses are blocked.")
+    return parsed
+
+def _get(url, headers=None, max_bytes=MAX_BYTES):
+    _validate_public_https(url)
+    request_headers = {"User-Agent": USER_AGENT, "Accept": "text/html,application/json,application/atom+xml,application/xml,text/plain"}
+    request_headers.update(headers or {})
+    req = urllib.request.Request(url, headers=request_headers)
+    with _OPENER.open(req, timeout=TIMEOUT) as response:
+        final_url = response.geturl()
+        _validate_public_https(final_url)
+        raw = response.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError("Response exceeded the one-megabyte limit.")
+    return raw, final_url
+
+def _text(value, limit=500):
+    return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
+
+def _query(args):
+    query = _text(args.get("query"), 240)
+    if len(query) < 3:
+        raise ValueError("Provide a query of at least three characters.")
+    return query
+
+class _SearchResults(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.items = []
+        self._anchor = None
+        self._capture = False
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "a" and (attrs.get("class", "").find("result__a") >= 0 or attrs.get("data-testid") == "result-title-a"):
+            href = attrs.get("href", "")
+            parsed = urllib.parse.urlparse(href)
+            if "duckduckgo.com" in (parsed.hostname or ""):
+                params = urllib.parse.parse_qs(parsed.query)
+                href = params.get("uddg", [href])[0]
+            self._anchor = {"url": urllib.parse.unquote(href), "title": ""}
+            self._capture = True
+    def handle_data(self, data):
+        if self._capture and self._anchor is not None:
+            self._anchor["title"] += data
+    def handle_endtag(self, tag):
+        if tag == "a" and self._capture and self._anchor is not None:
+            item = {"url": self._anchor["url"], "title": _text(self._anchor["title"], 220)}
+            if item["title"] and item["url"].startswith("https://"):
+                self.items.append(item)
+            self._anchor = None
+            self._capture = False
+
+def web_search(args):
+    query = _query(args)
+    url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query})
+    raw, _ = _get(url, headers={"Accept": "text/html"})
+    parser = _SearchResults()
+    parser.feed(raw.decode("utf-8", "replace"))
+    results, seen = [], set()
+    for item in parser.items:
+        if item["url"] not in seen:
+            seen.add(item["url"])
+            results.append(item)
+        if len(results) >= 6:
+            break
+    return {"query": query, "results": results, "note": "Search snippets may be incomplete; open primary sources to verify."}
+
+def fetch_url(args):
+    url = _text(args.get("url"), 1500)
+    raw, final_url = _get(url)
+    content_type = ""
+    # Keep the response bounded and extract readable text without executing scripts.
+    decoded = raw.decode("utf-8", "replace")
+    decoded = re.sub(r"(?is)<(script|style|noscript|svg).*?>.*?</\1>", " ", decoded)
+    decoded = re.sub(r"(?s)<[^>]+>", " ", decoded)
+    decoded = html.unescape(decoded)
+    return {"url": final_url, "text": _text(decoded, 9000), "truncated": len(decoded) > 9000}
+
+def search_wikipedia(args):
+    query = _query(args)
+    url = "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
+        "action": "query", "list": "search", "srsearch": query, "format": "json", "srlimit": 5
+    })
+    raw, _ = _get(url)
+    data = json.loads(raw)
+    return {"query": query, "results": [
+        {"title": x.get("title"), "snippet": _text(re.sub(r"<[^>]+>", " ", x.get("snippet", "")), 500),
+         "url": "https://en.wikipedia.org/wiki/" + urllib.parse.quote(x.get("title", "").replace(" ", "_"))}
+        for x in data.get("query", {}).get("search", [])
+    ]}
+
+def search_crossref(args):
+    query = _query(args)
+    url = "https://api.crossref.org/works?" + urllib.parse.urlencode({"query": query, "rows": 5, "select": "DOI,title,author,published,container-title,type"})
+    raw, _ = _get(url)
+    data = json.loads(raw)
+    results = []
+    for x in data.get("message", {}).get("items", []):
+        results.append({
+            "title": _text((x.get("title") or [""])[0], 300), "doi": x.get("DOI"),
+            "year": ((x.get("published") or {}).get("date-parts") or [[None]])[0][0],
+            "authors": [_text(a.get("given", "") + " " + a.get("family", ""), 100) for a in x.get("author", [])[:4]],
+            "venue": _text((x.get("container-title") or [""])[0], 180),
+            "url": "https://doi.org/" + x["DOI"] if x.get("DOI") else ""
+        })
+    return {"query": query, "results": results}
+
+def search_europe_pmc(args):
+    query = _query(args)
+    url = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?" + urllib.parse.urlencode({
+        "query": query, "format": "json", "pageSize": 5, "resultType": "core"
+    })
+    raw, _ = _get(url)
+    data = json.loads(raw)
+    return {"query": query, "results": [
+        {"title": _text(x.get("title"), 300), "authors": _text(x.get("authorString"), 200),
+         "year": x.get("firstPublicationDate"), "abstract": _text(x.get("abstractText"), 1400),
+         "url": ("https://europepmc.org/article/MED/" + x["pmid"]) if x.get("pmid") else
+                ("https://europepmc.org/article/PMC/" + x["pmcid"] if x.get("pmcid") else "")}
+        for x in data.get("resultList", {}).get("result", [])
+    ]}
+
+def _hf_search(args, kind):
+    query = _query(args)
+    url = "https://huggingface.co/api/" + kind + "?" + urllib.parse.urlencode({"search": query, "limit": 5})
+    raw, _ = _get(url)
+    data = json.loads(raw)
+    return {"query": query, "results": [
+        {"id": x.get("id") or x.get("modelId") or x.get("name"),
+         "downloads": x.get("downloads"), "likes": x.get("likes"),
+         "url": "https://huggingface.co/" + (x.get("id") or x.get("modelId") or x.get("name") or "")}
+        for x in data[:5] if isinstance(x, dict)
+    ]}
+
+def search_huggingface_models(args):
+    return _hf_search(args, "models")
+
+def search_huggingface_datasets(args):
+    return _hf_search(args, "datasets")
+
+def _github_headers():
+    token = os.getenv("GITHUB_TOKEN", "").strip()
+    headers = {"Accept": "application/vnd.github+json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    return headers
+
+def search_github_repositories(args):
+    query = _query(args)
+    url = "https://api.github.com/search/repositories?" + urllib.parse.urlencode({"q": query, "per_page": 5, "sort": "stars"})
+    raw, _ = _get(url, headers=_github_headers())
+    data = json.loads(raw)
+    return {"query": query, "results": [
+        {"full_name": x.get("full_name"), "description": _text(x.get("description"), 300),
+         "stars": x.get("stargazers_count"), "language": x.get("language"),
+         "url": x.get("html_url")}
+        for x in data.get("items", [])
+    ]}
+
+def search_github_code(args):
+    query = _query(args)
+    token = os.getenv("GITHUB_TOKEN", "").strip()
+    if not token:
+        return {"query": query, "error": "GitHub code search needs GITHUB_TOKEN; repository search remains available without it."}
+    repo = _text(args.get("repo"), 120)
+    search = query + (" repo:" + repo if re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else "")
+    url = "https://api.github.com/search/code?" + urllib.parse.urlencode({"q": search, "per_page": 5})
+    raw, _ = _get(url, headers=_github_headers())
+    data = json.loads(raw)
+    return {"query": search, "results": [
+        {"name": x.get("name"), "path": x.get("path"), "repository": x.get("repository", {}).get("full_name"),
+         "url": x.get("html_url")}
+        for x in data.get("items", [])
+    ]}
+
+TOOL_FUNCTIONS = {
+    "web_search": web_search, "fetch_url": fetch_url, "search_wikipedia": search_wikipedia,
+    "search_crossref": search_crossref, "search_europe_pmc": search_europe_pmc,
+    "search_huggingface_models": search_huggingface_models,
+    "search_huggingface_datasets": search_huggingface_datasets,
+    "search_github_repositories": search_github_repositories, "search_github_code": search_github_code,
+}
+
+def execute_tool_call(call):
+    if not isinstance(call, dict):
+        raise ValueError("Tool call must be an object.")
+    name = str(call.get("name", ""))
+    if name not in TOOL_FUNCTIONS:
+        raise ValueError("Unknown or unavailable tool: " + name)
+    args = call.get("arguments", {})
+    if not isinstance(args, dict):
+        raise ValueError("Tool arguments must be an object.")
+    return TOOL_FUNCTIONS[name](args)
