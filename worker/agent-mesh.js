@@ -326,8 +326,9 @@ export async function handleAgentInternal(request,env,url) {
     const content=rawContent || (agentStatus==="error"?"Agent turn failed without a response payload.":"");
     const recipients=Array.isArray(body.to)?[...new Set(body.to.map(x=>String(x).toLowerCase()).filter(x=>AGENT_IDS.includes(x)&&x!==from))].slice(0,12):[];
     if(!/^[0-9a-f-]{36}$/i.test(jobId)||!eventId.startsWith(jobId+":")||! /^[0-9]{1,8}$/.test(eventId.slice(jobId.length+1))||!AGENT_IDS.includes(from)||!content||content.length>3200) return json({error:"Invalid agent event"},400);
-    const job=await env.DB.prepare("SELECT chat_id,status FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
-    if(!job||job.status!=="running") return json({error:"Job not active"},404);
+    const leaseToken=String(body.lease_token||"");
+    const job=await env.DB.prepare("SELECT chat_id,status,lease_token,lease_expires_at FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
+    if(!job||job.status!=="running"||job.lease_token!==leaseToken||Number(job.lease_expires_at||0)<=Date.now()) return json({error:"Job lease is not owned by this runner."},409);
     const now=Date.now();
     const latencyMs=Number.isFinite(Number(body.latency_seconds))?Math.max(0,Math.min(3600000,Math.round(Number(body.latency_seconds)*1000))):0;
     const model=typeof body.model==="string"?body.model.slice(0,120):null;
