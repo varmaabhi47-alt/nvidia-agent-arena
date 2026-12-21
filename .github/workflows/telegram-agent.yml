@@ -5,15 +5,25 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/telegram-agent.yml"
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
       register_webhook:
-        description: "Register Telegram webhook after Worker secrets are configured"
+        description: "Register the 13 agent webhooks after Worker secrets are configured"
         required: false
         type: boolean
         default: false
+      max_calls:
+        description: "NVIDIA calls per mission (12 default, 16 maximum)"
+        required: false
+        type: choice
+        options: ["6", "10", "12", "16"]
+        default: "12"
+      max_tokens:
+        description: "Maximum output tokens per NVIDIA call"
+        required: false
+        type: choice
+        options: ["250", "500", "700"]
+        default: "500"
 
 permissions:
   contents: read
@@ -39,34 +49,6 @@ jobs:
         run: |
           python - <<'PY'
           import json, os, urllib.error, urllib.request
-          url = os.environ["ARENA_WORKER_URL"].rstrip("/") + "/internal/telegram/register"
-          req = urllib.request.Request(
-              url,
-              data=b"{}", method="POST",
-              headers={"Authorization": "Bearer " + os.environ["TELEGRAM_INTERNAL_SECRET"], "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
-          )
-          try:
-              with urllib.request.urlopen(req, timeout=30) as response:
-                  status = response.status
-                  body = response.read(4096).decode("utf-8", "replace")
-                  headers = response.headers
-          except urllib.error.HTTPError as error:
-              status = error.code
-              body = error.read(4096).decode("utf-8", "replace")
-              headers = error.headers
-          except Exception as error:
-              raise SystemExit("Webhook request could not reach the Worker: " + type(error).__name__)
-          print("Worker response status:", status)
-          print("Cloudflare ray:", headers.get("cf-ray", "not supplied"))
-          print("Server:", headers.get("server", "not supplied"))
-          print("Response body:", body[:3000])
-          try:
-              result = json.loads(body)
-          except Exception:
-              raise SystemExit("Worker returned a non-JSON response; inspect the status and response body above.")
-          if status < 200 or status >= 300 or not result.get("ok"):
-              raise SystemExit("Telegram webhook registration failed; diagnostic response shown above.")
-
           mesh_url = os.environ["ARENA_WORKER_URL"].rstrip("/") + "/internal/agents/register"
           mesh_req = urllib.request.Request(
               mesh_url, data=b"{}", method="POST",
@@ -94,6 +76,8 @@ jobs:
         env:
           ARENA_WORKER_URL: https://nvidia-agent-arena-chat.varmaabhi47.workers.dev
           TELEGRAM_INTERNAL_SECRET: ${{ secrets.TELEGRAM_INTERNAL_SECRET }}
+          ARENA_MAX_CALLS: ${{ inputs.max_calls || '12' }}
+          ARENA_MAX_TOKENS: ${{ inputs.max_tokens || '500' }}
         run: |
           python - <<'PY'
           import json, os, urllib.request
@@ -146,7 +130,9 @@ jobs:
           try:
               process = subprocess.Popen(
                   [sys.executable, "-m", "arena.cli", "run", task,
-                   "--auto-model", "--max-calls", "16", "--max-tokens", "1800"],
+                   "--auto-model", "--client-backend", "pydantic_ai",
+                   "--max-calls", os.getenv("ARENA_MAX_CALLS", "12"),
+                   "--max-tokens", os.getenv("ARENA_MAX_TOKENS", "500")],
                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
               )
               for line in process.stdout:
