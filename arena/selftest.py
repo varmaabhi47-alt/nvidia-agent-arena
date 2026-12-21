@@ -303,6 +303,22 @@ def test_cross_field_transfer_triage():
     assert "not discoveries" in context and "mechanism" in context
     assert discover_cross_field_candidates(gaps, source, [followups[1]]) == []
 
+    # Same-field papers can rank above the only cross-field method. The field
+    # filter must not be applied after a top-5 truncation that hides it.
+    crowded = [{
+        "reference": f"R{i + 2}",
+        "title": f"Clinical tumor diagnosis robust patient dataset method {i}",
+        "abstract": "Clinical tumor detection and patient diagnosis improve robust small datasets."
+    } for i in range(5)]
+    crowded.append({
+        "reference": "R7",
+        "title": "Robotics sensor control for clinical tumor detection",
+        "abstract": "Robotics sensor control methods address robust clinical tumor detection in small datasets."
+    })
+    recovered = discover_cross_field_candidates(gaps, source, crowded, top_k=1)
+    assert recovered and recovered[0]["method_reference"] == "R7"
+    assert recovered[0]["method_field"] == "engineering_robotics"
+
 
 
 def test_transfer_prior_art_screen():
