@@ -288,16 +288,16 @@ def test_engine_inference_telemetry():
     finally:
         os.chdir(original_cwd)
     metrics = report["inference_metrics"]
-    assert report["calls_attempted"] == 5
-    assert metrics["requests_attempted"] == 5 and metrics["requests_succeeded"] == 5
+    assert report["calls_attempted"] == 4
+    assert metrics["requests_attempted"] == 4 and metrics["requests_succeeded"] == 4
     assert metrics["requests_failed"] == 0 and metrics["retry_count"] == 0
-    assert metrics["prompt_tokens"] == 50 and metrics["completion_tokens"] == 100
-    assert metrics["total_tokens"] == 150 and metrics["max_concurrency"] == 1
-    assert report["quality_diagnostics"]["checks"]["mission_call_budget"]["calls_attempted"] == 5
+    assert metrics["prompt_tokens"] == 40 and metrics["completion_tokens"] == 80
+    assert metrics["total_tokens"] == 120 and metrics["max_concurrency"] == 1
+    assert report["quality_diagnostics"]["checks"]["mission_call_budget"]["calls_attempted"] == 4
     assert report["calls_attempted"] == metrics["requests_attempted"] == len(transport.requested_token_caps)
-    assert max(transport.requested_token_caps) <= 1400
-    assert transport.requested_token_caps[-1] == 1400
-    assert transport.requested_token_caps[0] == 900
+    assert max(transport.requested_token_caps) <= 700
+    assert transport.requested_token_caps[-1] == 700
+    assert transport.requested_token_caps[0] == 700
     assert report["call_accounting"]["matches"]
 
 
