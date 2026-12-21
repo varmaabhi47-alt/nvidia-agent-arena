@@ -8,15 +8,15 @@ import unicodedata
 
 
 _QUOTE = re.compile(
-    r'Evidence\\s+\\[(R\\d+)\\]\\s*:\\s*["“](.{20,700}?)["”]',
+    r'Evidence\s+\[(R\d+)\]\s*:\s*["“](.{20,700}?)["”]',
     re.IGNORECASE | re.DOTALL,
 )
-_CITATION = re.compile(r"\\[(R\\d+)\\]")
+_CITATION = re.compile(r"\[(R\d+)\]")
 
 
 def _normalize(value):
     value = unicodedata.normalize("NFKC", str(value or "")).casefold()
-    return re.sub(r"\\s+", " ", value).strip()
+    return re.sub(r"\s+", " ", value).strip()
 
 
 def audit_citation_evidence(report):
