@@ -55,6 +55,12 @@ const ARENA_TOPICS = [
   ["integration_synthesizer","Integration Synthesizer"]
 ];
 async function setupPrivateTopics(env, chatId) {
+  // Bot API 10.5 lets the bot owner enable private-chat topics through the Bot API.
+  await telegramApi(env, "setMySettings", {
+    has_topics_enabled: true,
+    allows_users_to_create_topics: false,
+    has_topic_sidebar: true
+  });
   const me = await telegramApi(env, "getMe", {});
   if (!me.has_topics_enabled) {
     return { enabled: false, message: "Private topics are not enabled for this bot yet. Open @BotFather → select this bot → Bot Settings → Threads/Topics → enable topic mode, then send /setup_topics again." };
