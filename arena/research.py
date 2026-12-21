@@ -49,13 +49,13 @@ def _clean(text, limit):
 def canonical_paper_key(paper):
     """Stable identity across DOI URLs, versioned arXiv URLs and title-only records."""
     doi = str(paper.get("doi") or "").strip().lower()
-    doi = re.sub(r"^https?://(?:dx\\.)?doi\\.org/", "", doi)
-    doi = re.sub(r"^doi:\\s*", "", doi)
+    doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi)
+    doi = re.sub(r"^doi:\s*", "", doi)
     doi = doi.rstrip(" .;,)")
     if doi:
         return "doi:" + doi
     url = str(paper.get("url") or "")
-    match = re.search(r"arxiv\\.org/(?:abs|pdf)/([0-9]{4}\\.[0-9]{4,5})(?:v[0-9]+)?", url, re.I)
+    match = re.search(r"arxiv\.org/(?:abs|pdf)/([0-9]{4}\.[0-9]{4,5})(?:v[0-9]+)?", url, re.I)
     if match:
         return "arxiv:" + match.group(1)
     title = re.sub(r"[^a-z0-9]+", " ", str(paper.get("title") or "").casefold()).strip()
@@ -111,7 +111,7 @@ def search_papers(task, per_source=5):
                 "source": "OpenAlex", "title": _clean(item.get("title"), 300),
                 "year": item.get("publication_year"), "authors": authors,
                 "abstract": _clean(_abstract_from_inverted_index(item.get("abstract_inverted_index")), 1800),
-                "url": source,
+                "url": source, "doi": item.get("doi"),
             })
     except Exception as exc:
         errors.append("OpenAlex: " + type(exc).__name__ + ": " + _clean(exc, 180))
@@ -147,7 +147,7 @@ def search_papers(task, per_source=5):
                 "year": _clean(entry.findtext("a:published", default="", namespaces=ns), 4),
                 "authors": authors,
                 "abstract": _clean(entry.findtext("a:summary", default="", namespaces=ns), 1800),
-                "url": link,
+                "url": link, "doi": _clean(entry.findtext("{http://arxiv.org/schemas/atom}doi", default=""), 180),
             })
     except Exception as exc:
         errors.append("arXiv: " + type(exc).__name__ + ": " + _clean(exc, 180))
