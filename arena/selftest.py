@@ -1,3 +1,4 @@
+import json
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
 from .research import format_research_context, retrieve_abstract_passages
@@ -81,6 +82,15 @@ def test_report_quality_gates():
     assert audit_metric_claims(base)["passed"]
 
 
+def test_quality_benchmark_fixture():
+    with open("eval/quality_benchmark.jsonl", encoding="utf-8") as handle:
+        cases = [json.loads(line) for line in handle if line.strip()]
+    ids = {case["id"] for case in cases}
+    assert len(cases) == 6
+    assert {"participation_all_success", "participation_one_failed", "metric_target",
+            "metric_achieved_unverified", "metric_estimate", "metric_no_number"} == ids
+
+
 def test_ranked_abstract_passage_retrieval():
     papers = [
         {"title": "A", "abstract": "Neural retrieval improves document ranking. This paper studies image compression methods."},
@@ -99,7 +109,7 @@ def test_ranked_abstract_passage_retrieval():
 def run_tests():
     test_nvidia_client_single_budgeted_call()
     test_verbatim_citation_evidence_audit()
-    test_ranked_abstract_passage_retrieval()\n    test_report_quality_gates()
+    test_ranked_abstract_passage_retrieval()\n    test_report_quality_gates()\n    test_quality_benchmark_fixture()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -191,7 +201,7 @@ def run_tests():
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
     print("PASS: cited paper excerpts must match retrieved abstract text exactly")
-    print("PASS: ranked abstract passage retrieval is deterministic and source-linked")\n    print("PASS: report quality gates detect missing agent contributions and unqualified metric claims")
+    print("PASS: ranked abstract passage retrieval is deterministic and source-linked")\n    print("PASS: report quality gates detect missing agent contributions and unqualified metric claims")\n    print("PASS: six-case JSONL report quality benchmark fixture parses")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
     print("PASS: full specialist swarm starts by default with reserved synthesis recovery")
