@@ -46,6 +46,47 @@ def _abstract_from_inverted_index(index):
 def _clean(text, limit):
     return re.sub(r"\s+", " ", str(text or "")).strip()[:limit]
 
+def canonical_paper_key(paper):
+    """Stable identity across DOI URLs, versioned arXiv URLs and title-only records."""
+    doi = str(paper.get("doi") or "").strip().lower()
+    doi = re.sub(r"^https?://(?:dx\\.)?doi\\.org/", "", doi)
+    doi = re.sub(r"^doi:\\s*", "", doi)
+    doi = doi.rstrip(" .;,)")
+    if doi:
+        return "doi:" + doi
+    url = str(paper.get("url") or "")
+    match = re.search(r"arxiv\\.org/(?:abs|pdf)/([0-9]{4}\\.[0-9]{4,5})(?:v[0-9]+)?", url, re.I)
+    if match:
+        return "arxiv:" + match.group(1)
+    title = re.sub(r"[^a-z0-9]+", " ", str(paper.get("title") or "").casefold()).strip()
+    return "title:" + title if title else ""
+
+
+def deduplicate_papers(papers):
+    """Merge duplicate records while retaining source attribution and richer metadata."""
+    unique, positions = [], {}
+    for incoming in papers or []:
+        paper = dict(incoming)
+        key = canonical_paper_key(paper)
+        if not key or not paper.get("title"):
+            continue
+        if key not in positions:
+            paper["sources"] = list(dict.fromkeys(paper.get("sources", [paper.get("source")] if paper.get("source") else [])))
+            positions[key] = len(unique)
+            unique.append(paper)
+            continue
+        current = unique[positions[key]]
+        for field in ("doi", "url", "abstract", "authors", "year"):
+            if not current.get(field) and paper.get(field):
+                current[field] = paper[field]
+        current["sources"] = list(dict.fromkeys(
+            list(current.get("sources", [])) + list(paper.get("sources", [paper.get("source")] if paper.get("source") else []))
+        ))
+        if len(str(paper.get("abstract") or "")) > len(str(current.get("abstract") or "")):
+            current["abstract"] = paper["abstract"]
+    return unique
+
+
 def search_papers(task, per_source=5):
     """Return up to per_source records from each public source; failures are non-fatal."""
     query = _clean(task, 220)
@@ -112,12 +153,7 @@ def search_papers(task, per_source=5):
         errors.append("arXiv: " + type(exc).__name__ + ": " + _clean(exc, 180))
         arxiv_attempts.append({"strategy": "failed", "error": type(exc).__name__ + ": " + _clean(exc, 120)})
 
-    seen, unique = set(), []
-    for paper in papers:
-        key = (paper.get("url") or paper.get("title", "")).lower()
-        if key and key not in seen and paper.get("title"):
-            seen.add(key)
-            unique.append(paper)
+    unique = deduplicate_papers(papers)
     query_terms = set(terms)
     ranked, rejected_irrelevant = [], 0
     for paper in unique:
@@ -133,8 +169,24 @@ def search_papers(task, per_source=5):
         paper["search_relevance_terms"] = sorted(overlap)
         ranked.append(paper)
     ranked.sort(key=lambda paper: (-paper.get("search_relevance_score", 0), paper.get("title", "").casefold()))
+    # Greedy field balancing: at most three papers per confidently inferred field
+    # while enough alternatives exist; unknown/ambiguous papers remain eligible.
+    balanced, field_counts = [], {}
+    deferred = []
+    for paper in ranked:
+        field = infer_research_field(paper).get("field", "unknown")
+        if field != "unknown" and field_counts.get(field, 0) >= 3:
+            deferred.append(paper)
+            continue
+        balanced.append(paper)
+        if field != "unknown":
+            field_counts[field] = field_counts.get(field, 0) + 1
+        if len(balanced) >= 10:
+            break
+    if len(balanced) < 10:
+        balanced.extend(deferred[:10 - len(balanced)])
     return {
-        "papers": ranked[:10],
+        "papers": balanced[:10],
         "errors": errors,
         "query_terms": terms[:10],
         "rejected_irrelevant_results": rejected_irrelevant,
