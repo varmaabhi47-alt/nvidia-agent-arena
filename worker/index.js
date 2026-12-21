@@ -94,6 +94,11 @@ async function telegramWebhook(request, env) {
     try { await telegramSend(env, message.chat.id, "Telegram is authenticated, but the Arena bridge is not fully configured yet."); } catch {}
     return json({ ok: true });
   }
+  // Keep ordinary greetings out of the research pipeline; they are not research missions.
+  if (/^(?:hi|hello|hey|hiya|howdy|good morning|good afternoon|good evening|thanks|thank you)[!.? ]*$/i.test(text)) {
+    try { await telegramSend(env, message.chat.id, "Hey! Arena is online. Send me a concrete research, engineering, or analysis task and I’ll run the full multi-agent team."); } catch {}
+    return json({ ok: true, conversational: true });
+  }
   if (/^\/(?:start|help)(?:@\w+)?$/i.test(text.trim())) {
     try {
       await telegramSend(env, message.chat.id,
