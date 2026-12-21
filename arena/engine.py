@@ -6,7 +6,7 @@ from collections import deque
 from datetime import datetime, timezone
 
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
-from .research import (search_papers, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context)
+from .research import (search_papers, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
 from .internet import execute_tool_call, TOOL_CATALOG
 from .evaluation import evaluate_report
 
@@ -173,9 +173,11 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     research_result["gap_method_links"] = gap_links
     cross_field_candidates = discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k=5)
     research_result["cross_field_candidates"] = cross_field_candidates
+    prior_art_audit = audit_transfer_prior_art(cross_field_candidates, gaps, merged_papers)
+    research_result["transfer_prior_art_audit"] = prior_art_audit
     retrieval_query = task + " " + " ".join(gap.get("statement", "") for gap in gaps)
     research_result["retrieved_passages"] = retrieve_abstract_passages(retrieval_query, merged_papers)
-    research_context = (format_research_context(research_result) + "\n\n" + format_gap_research_context(gaps, gap_links) + "\n\n" + format_cross_field_context(cross_field_candidates))
+    research_context = (format_research_context(research_result) + "\n\n" + format_gap_research_context(gaps, gap_links) + "\n\n" + format_cross_field_context(cross_field_candidates) + "\n\n" + format_transfer_prior_art_context(prior_art_audit))
     report = {
         "task": task,
         "research": research_result,
