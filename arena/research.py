@@ -102,15 +102,70 @@ def search_papers(task, per_source=5):
             unique.append(paper)
     return {"papers": unique[:10], "errors": errors, "query_terms": terms[:10]}
 
+def _tokens(text):
+    return [
+        token for token in re.findall(r"[a-z][a-z0-9-]{2,}", str(text or "").lower())
+        if token not in STOP
+    ]
+
+
+def retrieve_abstract_passages(task, papers, per_paper=3):
+    """Rank abstract sentences against the task using deterministic token overlap.
+
+    This is a lightweight local retrieval baseline, not semantic search.
+    It makes no network or model calls and preserves the source paper R#.
+    """
+    query_terms = set(_tokens(task))
+    if not query_terms:
+        return []
+    ranked = []
+    for paper_index, paper in enumerate(papers or [], 1):
+        abstract = _clean(paper.get("abstract", ""), 1800)
+        sentences = [
+            _clean(part, 700) for part in re.split(r"(?<=[.!?])\s+", abstract)
+            if len(_tokens(part)) >= 5
+        ]
+        candidates = []
+        for sentence_index, sentence in enumerate(sentences, 1):
+            terms = set(_tokens(sentence))
+            overlap = query_terms & terms
+            if not overlap:
+                continue
+            # Query coverage is weighted above raw sentence length.
+            score = len(overlap) / max(len(query_terms), 1)
+            score += min(len(overlap) / max(len(terms), 1), 1.0) * 0.25
+            candidates.append({
+                "reference": f"R{paper_index}",
+                "passage_id": f"R{paper_index}-P{sentence_index}",
+                "text": sentence,
+                "score": round(score, 4),
+                "retrieval_method": "deterministic_token_overlap",
+                "evidence_level": "abstract_only",
+            })
+        candidates.sort(key=lambda item: (-item["score"], item["passage_id"]))
+        ranked.extend(candidates[:max(1, min(int(per_paper), 5))])
+    return ranked
+
+
 def format_research_context(result):
     papers = result.get("papers", [])
     if not papers:
         return "No papers were retrieved. Search errors: " + json.dumps(result.get("errors", []))
     blocks = []
+    passages = result.get("retrieved_passages", [])
     for i, p in enumerate(papers, 1):
         blocks.append(
             f"[R{i}] {p.get('title')} ({p.get('year') or 'year unknown'}) | {p.get('source')}\n"
             f"Authors: {', '.join(p.get('authors') or []) or 'not supplied'}\n"
             f"URL: {p.get('url') or 'not supplied'}\nAbstract: {p.get('abstract') or 'abstract unavailable'}"
+        )
+        paper_passages = [item for item in passages if item.get("reference") == f"R{i}"]
+        if paper_passages:
+            blocks.append("Retrieved abstract passages:\n" + "\n".join(
+                f"[{item['passage_id']}] score={item['score']}: {item['text']}"
+                for item in paper_passages
+            ))
+        else:
+            continue
         )
     return "\n\n".join(blocks)
