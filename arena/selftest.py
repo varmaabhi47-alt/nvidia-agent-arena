@@ -60,7 +60,7 @@ def run_tests():
     assert len(legacy) == 1 and legacy[0]["owner"] == "red_team" and legacy[0]["priority"] == "normal"
     assert normalize_task_proposals([proposals[0]], "mission_commander", accepted) == []
     assert "500" in open("arena/cli.py", encoding="utf-8").read()
-    safe_diff = "diff --git a/arena/example.py b/arena/example.py\\n--- a/arena/example.py\\n+++ b/arena/example.py\\n@@ -1 +1 @@\\n-old\\n+new\\n"
+    safe_diff = "diff --git a/arena/example.py b/arena/example.py\n--- a/arena/example.py\n+++ b/arena/example.py\n@@ -1 +1 @@\n-old\n+new\n"
     assert validate_patch(safe_diff) == ["arena/example.py"]
     for unsafe_path in ("arena/selftest.py", "../outside.py", "worker/index.js"):
         unsafe_diff = safe_diff.replace("arena/example.py", unsafe_path)
