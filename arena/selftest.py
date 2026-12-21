@@ -59,7 +59,7 @@ def test_pydantic_client_single_budgeted_call():
             return SimpleNamespace(
                 output="adapter works",
                 response=SimpleNamespace(finish_reason="stop"),
-                usage=SimpleNamespace(request_tokens=7, response_tokens=3),
+                usage=SimpleNamespace(input_tokens=7, output_tokens=3),
             )
 
     with patch.object(openai, "AsyncOpenAI", FakeAsyncOpenAI):
@@ -73,6 +73,8 @@ def test_pydantic_client_single_budgeted_call():
 
     assert calls["run"] == 1 and calls["closed"] == 1
     assert result["text"] == "adapter works"
+    assert result["prompt_tokens"] == 7, "PydanticAI input_tokens must map to prompt_tokens"
+    assert result["completion_tokens"] == 3, "PydanticAI output_tokens must map to completion_tokens"
     assert result["retry_count"] == 0 and len(result["attempts"]) == 1
     assert calls["settings"]["max_tokens"] == 700
     assert calls["settings"]["extra_body"]["reasoning_budget"] == 128
