@@ -13,11 +13,11 @@ on:
         type: string
         default: "Investigate a difficult problem, challenge assumptions, and propose a testable solution."
       max_calls:
-        description: "6 = basic panel; 10 = full peer discussion"
+        description: "Maximum total NVIDIA calls (including final summary)"
         required: true
         type: choice
-        options: ["10", "6"]
-        default: "10"
+        options: ["12", "16", "10", "6"]
+        default: "12"
       max_tokens:
         description: "Maximum output tokens per call"
         required: true
@@ -52,7 +52,7 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - name: Run offline checks
         run: python -m arena.cli selftest
-      - name: Run NVIDIA agent team with full transcript
+      - name: Run NVIDIA agent conversation
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           NVIDIA_BASE_URL: https://integrate.api.nvidia.com/v1
