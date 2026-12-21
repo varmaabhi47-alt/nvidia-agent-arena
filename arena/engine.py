@@ -556,7 +556,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                     {"gap_id": item.get("gap_id"), "method_reference": item.get("method_reference")}
                     for item in missing_candidates
                 ]
-                pending.append((role, "transfer-assessment-recovery"))
+                pending.appendleft((role, "transfer-assessment-recovery"))
                 queued.add(role)
                 followup_roles.add(role)
 
