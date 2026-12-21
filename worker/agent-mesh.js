@@ -332,10 +332,13 @@ export async function handleAgentInternal(request,env,url) {
     const now=Date.now();
     const latencyMs=Number.isFinite(Number(body.latency_seconds))?Math.max(0,Math.min(3600000,Math.round(Number(body.latency_seconds)*1000))):0;
     const model=typeof body.model==="string"?body.model.slice(0,120):null;
-    const recorded=await env.DB.prepare("INSERT OR IGNORE INTO agent_messages(message_id,job_id,event_id,from_agent,to_agent,message_type,content,created_at,delivery_status) VALUES(?,?,?, ?,NULL,'agent_contribution',?,?,?)")
-      .bind(crypto.randomUUID(),jobId,eventId,from,content,now,agentStatus==="error"?"agent_error":"stored").run();
+    const recorded=await env.DB.prepare("INSERT OR IGNORE INTO agent_messages(message_id,job_id,event_id,from_agent,to_agent,message_type,content,created_at,delivery_status) SELECT ?,?,?,?,NULL,'agent_contribution',?,?,? WHERE EXISTS (SELECT 1 FROM telegram_jobs WHERE job_id=? AND status='running' AND lease_token=? AND lease_expires_at>?)")
+      .bind(crypto.randomUUID(),jobId,eventId,from,content,now,agentStatus==="error"?"agent_error":"stored",jobId,leaseToken,now).run();
     if(!recorded.meta || recorded.meta.changes!==1) {
+      const current=await env.DB.prepare("SELECT lease_token,lease_expires_at FROM telegram_jobs WHERE job_id=? AND status='running'").bind(jobId).first();
+      if(!current||current.lease_token!==leaseToken||Number(current.lease_expires_at||0)<=Date.now()) return json({error:"Lease lost before event commit."},409);
       const prior=await env.DB.prepare("SELECT content,delivery_status FROM agent_messages WHERE job_id=? AND event_id=?").bind(jobId,eventId).first();
+      if(!prior) return json({error:"Agent event was not committed."},409);
       if(prior && prior.delivery_status!=="delivered") {
         const meta=await env.DB.prepare("SELECT agent_slug FROM agent_job_meta WHERE job_id=?").bind(jobId).first();
         const toLine=recipients.length?"\n↳ To: "+recipients.map(x=>x.replace(/_/g," ")).join(", "):"";
@@ -350,13 +353,15 @@ export async function handleAgentInternal(request,env,url) {
     await env.DB.prepare("INSERT INTO agent_runtime_metrics(agent_id,events_total,errors_total,latency_ms_total,last_model,last_event_at) VALUES(?,1,?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET events_total=events_total+1,errors_total=errors_total+excluded.errors_total,latency_ms_total=latency_ms_total+excluded.latency_ms_total,last_model=COALESCE(excluded.last_model,last_model),last_event_at=excluded.last_event_at")
       .bind(from,agentStatus==="error"?1:0,latencyMs,model,now).run();
     for(const recipient of recipients) {
-      await env.DB.prepare("INSERT INTO agent_messages(message_id,job_id,from_agent,to_agent,message_type,content,created_at,delivery_status) VALUES(?,?,?,?,'agent_direct_message',?,?,'stored')")
-        .bind(crypto.randomUUID(),jobId,from,recipient,content,now).run();
+      await env.DB.prepare("INSERT INTO agent_messages(message_id,job_id,from_agent,to_agent,message_type,content,created_at,delivery_status) SELECT ?,?,?,?,'agent_direct_message',?,?,'stored' WHERE EXISTS (SELECT 1 FROM telegram_jobs WHERE job_id=? AND status='running' AND lease_token=? AND lease_expires_at>?)")
+        .bind(crypto.randomUUID(),jobId,from,recipient,content,now,jobId,leaseToken,now).run();
     }
     await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,?,?)").bind(from,agentStatus==="error"?"error":"idle",now).run();
     for(const recipient of recipients) {
       await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'busy',?)").bind(recipient,now).run();
     }
+    const stillOwner=await env.DB.prepare("SELECT 1 AS ok FROM telegram_jobs WHERE job_id=? AND status='running' AND lease_token=? AND lease_expires_at>?").bind(jobId,leaseToken,Date.now()).first();
+    if(!stillOwner) return json({error:"Lease lost before progress delivery."},409);
     const meta=await env.DB.prepare("SELECT agent_slug FROM agent_job_meta WHERE job_id=?").bind(jobId).first();
     const toLine=recipients.length?"\n↳ To: "+recipients.map(x=>x.replace(/_/g," ")).join(", "):"";
     try {
