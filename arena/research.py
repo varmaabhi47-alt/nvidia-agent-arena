@@ -195,9 +195,11 @@ def build_research_query(task):
 def search_papers(task, per_source=5):
     """Search four independent scholarly indexes with bounded retries and query fallbacks."""
     query = _clean(build_research_query(task), 220)
+    raw_terms = re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", query.lower())
+    # Expand hyphenated query terms to the same tokens used for paper titles/abstracts.
     terms = list(dict.fromkeys(
-        w for w in re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", query.lower())
-        if w not in _QUERY_STOP
+        token for term in raw_terms for token in _tokens(term)
+        if token not in _QUERY_STOP
     ))
     if not query or len(terms) < 2:
         return {"papers": [], "errors": ["No sufficiently specific technical terms were extracted."],
@@ -282,7 +284,7 @@ def search_papers(task, per_source=5):
                 records = normalize(payload)
                 attempts.append({"source": name, "query": variant, "result_count": len(records), "status": "ok"})
                 provider_records.extend(records)
-                query_words = {word for term in terms for word in _tokens(term)}
+                query_words = set(terms)
                 relevant_records = [
                     item for item in records
                     if len(query_words & set(_tokens(
@@ -349,8 +351,12 @@ def search_papers(task, per_source=5):
         overlap = query_terms & (title_terms | abstract_terms)
         title_overlap = query_terms & title_terms
         abstract_overlap = query_terms & abstract_terms
-        minimum_overlap = max(2, min(4, int(len(query_terms) * 0.20 + 0.999)))
-        if len(overlap) < minimum_overlap or (not title_overlap and len(abstract_overlap) < minimum_overlap + 1):
+        # Require two independent topic terms, but do not demand an extra
+        # abstract-only match when a title already establishes relevance.
+        minimum_overlap = max(2, min(3, int(len(query_terms) * 0.15 + 0.999)))
+        if len(overlap) < minimum_overlap or (
+            not title_overlap and len(abstract_overlap) < minimum_overlap
+        ):
             rejected_irrelevant += 1
             continue
         score = len(overlap) / max(1, len(query_terms)) + 0.2 * len(title_overlap) / max(1, len(query_terms))
@@ -505,8 +511,10 @@ def expand_openalex_citation_graph(papers, per_paper=4, max_seed_papers=3):
 
 
 def _tokens(text):
+    # Split hyphenated concepts consistently: query "crash-recovery" must
+    # overlap with an abstract that writes "crash recovery".
     return [
-        token for token in re.findall(r"[a-z][a-z0-9-]{2,}", str(text or "").lower())
+        token for token in re.findall(r"[a-z][a-z0-9]{2,}", str(text or "").lower())
         if token not in STOP
     ]
 
