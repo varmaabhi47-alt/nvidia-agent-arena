@@ -134,9 +134,9 @@ Previous role mentions such as `@literature_scout`, `@lead_researcher`, and `@sk
 
 ## Call limits
 
-- 50 calls (default): at most 49 agent messages plus final synthesis.
-- 100 / 200 / 500: larger hard ceilings.
-- 16 / 12 / 10 / 6: compact runs.
+- 16 calls (default): enough for the 12 specialists, final synthesis, and a small amount of follow-up.
+- 12 / 10 / 6: compact runs.
+- 50 / 100 / 200 / 500: optional larger hard ceilings; choose deliberately.
 - A call ceiling is not a target and does not increase NVIDIA's quota. Free-tier model quotas and rate limits vary.
 
 ## Important limitations
