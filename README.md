@@ -2,6 +2,10 @@
 
 A $0-first, NVIDIA-powered multi-agent engineering organization. It borrows useful operating principles associated with Elon Musk's engineering approach—first-principles reasoning, questioning requirements, deleting unnecessary work, simplifying, accelerating, and automating last—without copying unhealthy work-culture practices. No paid-provider fallback or automatic billing.
 
+## Reliable specialist output
+
+Specialist turns request NVIDIA Chat Completions JSON mode (response_format: {"type": "json_object"}) on both the OpenAI SDK and PydanticAI transports. The application still validates the returned object and rejects incomplete or malformed payloads; JSON mode guarantees JSON formatting only, not conformance to every Arena field or semantic correctness. A response ending at the token limit is not treated as a successful structured contribution unless a complete valid object can be parsed.
+
 ## Fast chat (live streaming)
 
 A lightweight Cloudflare Worker provides a direct, streaming chat interface. It avoids starting a GitHub Actions runner for every ordinary message.
