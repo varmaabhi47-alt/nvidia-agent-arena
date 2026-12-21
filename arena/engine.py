@@ -162,7 +162,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         },
         "coordination": {
             "style": "flat specialist swarm with a lightweight mission commander; direct collaboration; no management loops",
-            "turn_limit": max_calls - 2,
+            "turn_limit": max_calls - 1,
             "agent_roster": list(ACTIVE_ROLES),
             "directly_addressed": [],
             "autonomy": "within this user-triggered mission only",
