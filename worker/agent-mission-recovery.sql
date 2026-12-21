@@ -22,3 +22,4 @@ CREATE TABLE IF NOT EXISTS agent_mission_checkpoint_history (
 
 -- Reclaim any pre-migration runner claim on the first recovery scan.
 UPDATE telegram_jobs SET lease_expires_at=0,last_error='Legacy runner claim recovered by lease migration' WHERE status='running' AND lease_token IS NULL;
+ALTER TABLE telegram_jobs ADD COLUMN dispatch_requested_at INTEGER;
