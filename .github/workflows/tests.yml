@@ -53,7 +53,18 @@ jobs:
           import sqlite3
           db = sqlite3.connect(":memory:")
           db.executescript(open("worker/agent-comms-schema.sql", encoding="utf-8").read())
-          print("agent mesh schema SQL: OK")
+          db.executescript(open("worker/agent-event-idempotency.sql", encoding="utf-8").read())
+          db.execute(
+              "INSERT INTO agent_messages(message_id,job_id,event_id,from_agent,message_type,content,created_at) VALUES(?,?,?,?,?,?,?)",
+              ("m1", "job", "job:1", "mission_commander", "agent_contribution", "test", 1),
+          )
+          duplicate = db.execute(
+              "INSERT OR IGNORE INTO agent_messages(message_id,job_id,event_id,from_agent,message_type,content,created_at) VALUES(?,?,?,?,?,?,?)",
+              ("m2", "job", "job:1", "mission_commander", "agent_contribution", "duplicate", 2),
+          )
+          assert duplicate.rowcount == 0, "duplicate event IDs must be ignored"
+          print("agent mesh schema and forward migration SQL: OK")
+
           PY
 
   live-arena:
