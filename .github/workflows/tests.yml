@@ -2,7 +2,7 @@ name: NVIDIA Agent Arena
 
 on:
   push:
-    branches: [main, experiment/pydantic-ai-adapter-v2]
+    branches: [main, experiment/pydantic-ai-adapter-v2, feature/telegram-agent-mesh]
   pull_request:
     branches: [main, experiment/pydantic-ai-adapter-v2]
   workflow_dispatch:
