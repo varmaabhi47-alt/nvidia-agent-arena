@@ -259,8 +259,6 @@ def execute(client, task, models, max_calls=12, max_tokens=500, resume_state=Non
         inference_metrics["calls"].append(entry)
         return result
 
-    followup_roles = set()
-
     # Reserve two requests for final synthesis plus one compact recovery attempt.
     while pending and (calls_used < max_calls - 2 or (replaying_inflight and calls_used < max_calls - 1)):
         role, task_id = pending.popleft()
