@@ -94,7 +94,7 @@ def test_full_arena_engine_integration_and_failure_isolation():
             self.calls.append({"system": system, "model": model})
             if "CHIEF ENGINEER —" in system:
                 raise RuntimeError("synthetic isolated provider failure")
-            if "INTEGRATION SYNTHESIZER" in system:
+            if "integration synthesizer" in system.lower():
                 content = "FINAL_SYNTHESIS_OK"
             else:
                 content = json.dumps({
