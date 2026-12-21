@@ -1,6 +1,7 @@
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
 from .research import format_research_context
+from .evidence import audit_citation_evidence
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
 from .client import NvidiaClient
@@ -32,8 +33,32 @@ def test_nvidia_client_single_budgeted_call():
     assert fake.kwargs["extra_body"]["reasoning_budget"] == 200
 
 
+
+def test_verbatim_citation_evidence_audit():
+    report = {
+        "research": {"papers": [{
+            "title": "Example paper", "abstract": "A robust method improves retrieval accuracy under distribution shift.",
+            "url": "https://example.org/paper"
+        }]},
+        "conversation": [{
+            "from": "science_intelligence", "status": "ok",
+            "text": 'The method improves retrieval. Evidence [R1]: "A robust method improves retrieval accuracy under distribution shift."'
+        }],
+        "final_summary": {"status": "ok", "text": "The claim is supported by the abstract."}
+    }
+    audit = audit_citation_evidence(report)
+    assert audit["passed"] and audit["valid_excerpts"] == 1
+    report["conversation"][0]["text"] = 'The method improves retrieval [R1].'
+    audit = audit_citation_evidence(report)
+    assert not audit["passed"] and audit["missing_excerpts"]
+    report["conversation"][0]["text"] = 'Evidence [R1]: "A completely fabricated sentence about the method."'
+    audit = audit_citation_evidence(report)
+    assert not audit["passed"] and audit["invalid_excerpts"]
+
+
 def run_tests():
     test_nvidia_client_single_budgeted_call()
+    test_verbatim_citation_evidence_audit()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -124,6 +149,7 @@ def run_tests():
     print("PASS: bounded public-paper retrieval module and source-context formatting")
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
+    print("PASS: cited paper excerpts must match retrieved abstract text exactly")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
     print("PASS: full specialist swarm starts by default with reserved synthesis recovery")
