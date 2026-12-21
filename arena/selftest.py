@@ -352,7 +352,7 @@ def run_tests():
     engine_source = open("arena/engine.py", encoding="utf-8").read()
     assert "task_board" in engine_source and "while pending" in engine_source
     assert "max_calls - 2" in engine_source and "build_deterministic_synthesis" in engine_source
-    assert inspect.signature(execute).parameters["max_calls"].default == 50
+    assert inspect.signature(execute).parameters["max_calls"].default == 16
     assert "owned_tasks" in inspect.signature(run_agent_turn).parameters
     assert "research_context" in inspect.signature(run_agent_turn).parameters
     assert "arXiv" in format_research_context({"papers":[{"title":"Example","source":"arXiv","url":"https://arxiv.org/abs/1234"}]})
@@ -429,7 +429,7 @@ def run_tests():
     print("PASS: duplicate, malformed and oversized task proposals are filtered")
     print("PASS: assigned work packages are passed to specialist agents")
     print("PASS: no mandatory rounds or per-agent turn quota")
-    print("PASS: 50-call default and extended 100/200/500 ceilings")
+    print("PASS: safe 16-call default and selectable extended 50/100/200/500 ceilings")
     print("PASS: bounded public-paper retrieval module and source-context formatting")
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
