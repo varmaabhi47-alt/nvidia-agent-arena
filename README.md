@@ -18,31 +18,19 @@ A lightweight Cloudflare Worker provides a direct, streaming chat interface. It 
 
 Do not put secrets in `wrangler.toml`, `wrangler.jsonc`, the browser, or the repository. Keep the access code private because it protects your NVIDIA quota.
 
-## The organization: six divisions, thirteen owners
+## The organization: one leader, one specialist layer
 
-The team is not a stack of generic "researcher" agents. Each role owns a specific outcome. The organization is flat: agents can message one another directly, challenge the mission commander, and route work across divisions without waiting for a manager.
+The hierarchy is deliberately minimal:
 
-| Division | Agents | Ownership |
-|---|---|---|
-| **Mission Control** | Mission Commander, Chief Engineer, Integration Synthesizer | Mission outcome, architecture coherence, final decisions and integration |
-| **First Principles** | Requirements Challenger, First-Principles Engineer, Science & Intelligence Lead, Mechanism Engineer | Challenge assumptions, derive fundamentals, gather knowledge leads, explain mechanisms |
-| **Engineering** | Systems Architect, Solution Design Engineer | System boundaries, interfaces, candidate designs and implementation plans |
-| **Operations** | Process & Operations Engineer | Bottlenecks, deployment, resources, cost and operational process |
-| **Test & Reliability** | Test & Experiment Engineer, Verification & Reliability Engineer | Falsification tests, evidence audits, controls, reliability and failure modes |
-| **Adversarial** | Red Team | Independent attack on assumptions, designs and failure cases |
+1. **Mission Commander** — the only coordination/lead role. It frames the goal, constraints and success criteria, then routes work.
+2. **Specialists** — one flat group of technical owners. They communicate directly, challenge assumptions and own deliverables. There are no division managers or approval layers.
+3. **Final synthesis** — a separate final model call integrates the transcript. The Integration Synthesizer is not placed in the discussion queue and cannot create another leadership loop.
 
-### How work flows
+The 13 specialist identities remain available for focused work, but hierarchy does not determine intelligence. The strongest available model should be assigned to the Mission Commander and final synthesis when model-specific configuration is available; specialist roles can use capable task-matched models. The current automatic NVIDIA selection still uses one available model for all roles, so it does not yet prove a strongest-model ranking.
 
-1. **Mission Commander** turns the user's request into a measurable mission and routes ownership.
-2. **Requirements Challenger** questions assumptions before the team starts building.
-3. **First Principles** derives the problem from fundamentals and finds relevant knowledge.
-4. **Engineering** creates the smallest coherent design and identifies implementation work.
-5. **Operations** removes process bottlenecks and identifies practical deployment constraints.
-6. **Test & Reliability** defines how the design can fail and how claims will be verified.
-7. **Red Team** attacks the plan independently.
-8. **Integration Synthesizer** combines decisions, evidence, disagreements and next actions.
+For implementation/code missions, the engine deterministically reserves specialist turns for Solution Designer, Test Engineer, Verification Engineer and Red Team after the Mission Commander. Each role gets at most one discussion turn per mission; specialists cannot route work upward to the commander or final synthesizer. This prevents leadership-only loops and protects independent review capacity even under a six-call budget.
 
-This is not a mandatory fixed-round sequence. Agents share a transcript, choose recipients, can re-enter the discussion when routed a message, and can stop when they have nothing useful to add.
+Divisions remain descriptive labels for navigation, not extra layers of management.
 
 ### Bounded autonomous mission backlog
 
