@@ -1,6 +1,6 @@
 # NVIDIA Agent Arena
 
-A $0-first, GitHub-hosted multi-agent research team using NVIDIA-hosted NIM chat-completions models. No paid-provider fallback or automatic billing.
+A $0-first, NVIDIA-powered multi-agent engineering organization. It borrows useful operating principles associated with Elon Musk's engineering approach—first-principles reasoning, questioning requirements, deleting unnecessary work, simplifying, accelerating, and automating last—without copying unhealthy work-culture practices. No paid-provider fallback or automatic billing.
 
 ## Fast chat (live streaming)
 
@@ -8,68 +8,117 @@ A lightweight Cloudflare Worker provides a direct, streaming chat interface. It 
 
 - **Chat:** https://nvidia-agent-arena-chat.varmaabhi47.workers.dev/
 - **Health check:** https://nvidia-agent-arena-chat.varmaabhi47.workers.dev/health
-- Fast chat uses one NVIDIA inference and streams tokens as they arrive. The default model is `nvidia/nemotron-3.5-lightning-30b-a3b`.
+- Fast chat uses one NVIDIA inference and streams tokens as they arrive.
 - Conversation history is stored in the browser's local storage; it is not written to the repository.
-- The separate GitHub issue workflow remains the full 13-agent research mode.
+- The separate GitHub issue workflow runs the full multi-agent organization.
 
-**One-time setup required:** the Worker is deployed, but its NVIDIA credential is not copied from GitHub (GitHub secrets cannot be read back). In Cloudflare Dashboard → **Workers & Pages** → **nvidia-agent-arena-chat** → **Settings** → **Variables and Secrets**, add these as *Secrets*:
-1. `NVIDIA_API_KEY` — your NVIDIA API key. You can use the same key as the GitHub Actions secret if you still have it, or create a replacement in NVIDIA Build.
-2. `ARENA_ACCESS_CODE` — choose a long private passphrase. Enter this in the chat when prompted. Do not commit or share it.
+**One-time setup:** In Cloudflare Dashboard → **Workers & Pages** → **nvidia-agent-arena-chat** → **Settings** → **Variables and Secrets**, add these as *Secrets*:
+1. `NVIDIA_API_KEY` — your NVIDIA API key.
+2. `ARENA_ACCESS_CODE` — a long private passphrase you choose.
 
-No key is embedded in the browser or repository. Keep the access code private because it protects your NVIDIA quota from other users.
+Do not put secrets in `wrangler.toml`, `wrangler.jsonc`, the browser, or the repository. Keep the access code private because it protects your NVIDIA quota.
 
-## Talk to the team in GitHub
-1. Open the repository's **Issues** tab and create an issue titled something like **Research chat**.
-2. Add a comment beginning with `@arena`, for example: `@arena Investigate whether X could solve Y. Start with the strongest research leads.`
-3. The workflow reads the issue discussion, runs the research agents, and posts their conversation and coordinator summary as a reply.
-4. Continue the conversation by replying with another `@arena ...` comment. You can address an agent by name (for example, `@literature_scout`, `@red_team`, or `@team`).
+## The organization: six divisions, thirteen owners
 
-**Privacy:** GitHub Issues on this repository are public. Do not put private, personal, confidential, or sensitive information in an issue. The NVIDIA API key remains a GitHub Actions secret and is never posted in comments. If you need private chat, this public-issue interface is not suitable.
+The team is not a stack of generic "researcher" agents. Each role owns a specific outcome. The organization is flat: agents can message one another directly, challenge the mission commander, and route work across divisions without waiting for a manager.
 
-## The research team
-There are 13 specialist roles, all independently prompted:
-- **Lead Researcher** — frames the problem and coordinates inquiry.
-- **Literature Scout** — identifies relevant research areas, paper leads, and search terms; never fabricates citations.
-- **Domain Mapper** — decomposes the problem across disciplines.
-- **Mechanism Hunter** — explores causal mechanisms and explanatory analogies.
-- **Methods Scout** — finds candidate algorithms, instruments, methods, and datasets.
-- **Cross-Field Analyst** — investigates technically plausible knowledge transfer between fields.
-- **Data Analyst** — identifies measurable variables, datasets, statistics, and limitations.
-- **Hypothesis Builder** — creates falsifiable hypotheses.
-- **Experimental Designer** — proposes controls, metrics, and minimal tests.
-- **Red-Team Researcher** — tries to break proposed explanations.
-- **Skeptic** — challenges unsupported claims and premature consensus.
-- **Evidence Verifier** — separates evidence from inference.
-- **Research Synthesizer** — connects useful contributions while preserving disagreement.
+| Division | Agents | Ownership |
+|---|---|---|
+| **Mission Control** | Mission Commander, Chief Engineer, Integration Synthesizer | Mission outcome, architecture coherence, final decisions and integration |
+| **First Principles** | Requirements Challenger, First-Principles Engineer, Science & Intelligence Lead, Mechanism Engineer | Challenge assumptions, derive fundamentals, gather knowledge leads, explain mechanisms |
+| **Engineering** | Systems Architect, Solution Design Engineer | System boundaries, interfaces, candidate designs and implementation plans |
+| **Operations** | Process & Operations Engineer | Bottlenecks, deployment, resources, cost and operational process |
+| **Test & Reliability** | Test & Experiment Engineer, Verification & Reliability Engineer | Falsification tests, evidence audits, controls, reliability and failure modes |
+| **Adversarial** | Red Team | Independent attack on assumptions, designs and failure cases |
 
-The agents share a transcript. They choose whom to address, can speak again when routed a message, and can stop when they have nothing useful to add. This is a sequence of model API calls, not continuously thinking minds. The agents do not currently browse the web or independently retrieve papers; Literature Scout produces leads and search strategies, not verified bibliographies.
+### How work flows
+
+1. **Mission Commander** turns the user's request into a measurable mission and routes ownership.
+2. **Requirements Challenger** questions assumptions before the team starts building.
+3. **First Principles** derives the problem from fundamentals and finds relevant knowledge.
+4. **Engineering** creates the smallest coherent design and identifies implementation work.
+5. **Operations** removes process bottlenecks and identifies practical deployment constraints.
+6. **Test & Reliability** defines how the design can fail and how claims will be verified.
+7. **Red Team** attacks the plan independently.
+8. **Integration Synthesizer** combines decisions, evidence, disagreements and next actions.
+
+This is not a mandatory fixed-round sequence. Agents share a transcript, choose recipients, can re-enter the discussion when routed a message, and can stop when they have nothing useful to add.
+
+### The five-step engineering discipline
+
+The team is prompted to apply these steps in order when changing a design or process:
+
+1. Question the requirements.
+2. Delete unnecessary parts or steps.
+3. Simplify or optimize what remains.
+4. Accelerate cycle time.
+5. Automate only after the process is stable.
+
+Safety-critical, legal and essential reliability controls are not to be removed casually. The five steps are a decision discipline, not a license for reckless shortcuts.
+
+## Addressing the team
+
+Create an issue in the repository and comment with `@arena` followed by your request.
+
+You can address the whole team or a division:
+- `@team` — all 13 agents
+- `@mission_control`
+- `@first_principles`
+- `@engineering`
+- `@operations`
+- `@test_reliability`
+- `@adversarial`
+
+Or address a specialist:
+- `@mission_commander`
+- `@chief_engineer`
+- `@requirements_challenger`
+- `@first_principles_engineer`
+- `@science_intelligence`
+- `@mechanism_engineer`
+- `@systems_architect`
+- `@solution_designer`
+- `@process_engineer`
+- `@test_engineer`
+- `@verification_engineer`
+- `@red_team`
+- `@integration_synthesizer`
+
+Previous role mentions such as `@literature_scout`, `@lead_researcher`, and `@skeptic` remain supported as aliases.
+
+**Privacy:** GitHub Issues on this repository are public. Do not put private, personal, confidential, or sensitive information in an issue.
 
 ## Run manually
+
 1. Store your NVIDIA key as the repository secret `NVIDIA_API_KEY`.
 2. Open **Actions → NVIDIA Agent Arena → Run workflow**.
-3. Enter a research task and choose a call budget.
-4. Download the `nvidia-agent-arena-transcript` artifact for the complete JSON record.
+3. Enter a mission and choose a call budget.
+4. Download the transcript artifact for the complete JSON record.
 
 ## Call limits
-- **50 calls (default):** at most 49 agent messages plus coordinator summary.
-- **100 / 200 / 500 calls:** larger hard ceilings.
-- **16 / 12 / 10 / 6 calls:** compact runs.
-- The configured number is a ceiling, not a target. The discussion can stop earlier. NVIDIA quotas and rate limits vary by model and account; this does not increase NVIDIA's quota or guarantee full use of the ceiling.
 
-## Safety and limitations
+- 50 calls (default): at most 49 agent messages plus final synthesis.
+- 100 / 200 / 500: larger hard ceilings.
+- 16 / 12 / 10 / 6: compact runs.
+- A call ceiling is not a target and does not increase NVIDIA's quota. Free-tier model quotas and rate limits vary.
+
+## Important limitations
+
+- The agents are separate model API calls, not continuously thinking minds.
+- GitHub Actions research mode does not currently browse the web, fetch papers, run experiments, or execute engineering tasks. It can propose research leads, designs, code, and tests, but must not claim those were performed.
+- Treat outputs as hypotheses and plans until independently verified.
 - No paid-provider fallback, automatic billing, purchases, or background agent loop.
-- 500 is a hard application ceiling, not a promise of unlimited/free NVIDIA capacity.
-- Agents must not invent papers, citations, datasets, experiments, or results.
-- Treat outputs as research hypotheses and leads, not validated discoveries.
+- 500 is an application ceiling, not unlimited free inference.
 - Reports are retained as Actions artifacts for 7 days.
 - Never print, commit, or share the API key.
 
 ## Local use
-Python 3.10+ and a NVIDIA API key are required.
+
+Python 3.10+ and an NVIDIA API key are required.
 
 ```bash
 python -m pip install -r requirements.txt
 cp .env.example .env
 python -m arena.cli selftest
-python -m arena.cli run "Your research task" --auto-model --max-calls 50
+python -m arena.cli run "Your mission" --auto-model --max-calls 50
 ```
