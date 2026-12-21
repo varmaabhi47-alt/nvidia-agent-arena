@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
 from .research import search_papers, format_research_context
 from .internet import execute_tool_call, TOOL_CATALOG
+from .evaluation import evaluate_report
 
 
 def resolve_initial_agents(task):
@@ -232,6 +233,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         calls_used += 1
 
     report["final_summary"] = final
+    report["quality_diagnostics"] = evaluate_report(report)
     report["calls_attempted"] = calls_used
     report["duration_seconds"] = round(time.perf_counter() - started, 3)
     report["finished_at"] = datetime.now(timezone.utc).isoformat()
