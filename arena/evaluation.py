@@ -7,6 +7,23 @@ import re
 from .evidence import audit_citation_evidence
 
 
+_METRIC_TERMS = re.compile(r"\\b(accuracy|precision|recall|f1|latency|throughput|success rate|error rate|improvement|reduction|performance|benchmark score)\\b", re.I)
+_NUMBER = re.compile(r"(?<![A-Za-z])\\d+(?:\\.\\d+)?\\s*(?:%|ms|milliseconds?|seconds?|s\\b|x\\b)?", re.I)
+_QUALIFIERS = re.compile(r"\\b(target|targeted|goal|proposed|hypothesized|hypothesis|estimate|estimated|projected|simulation|simulated|not measured|unverified|illustrative|example|aims? to|could|may|might)\\b", re.I)
+
+
+def audit_metric_claims(report):
+    """Flag numeric performance claims stated as achieved without an uncertainty label."""
+    final = report.get("final_summary", {})
+    content = str(final.get("text", "")) if isinstance(final, dict) else ""
+    flagged = []
+    for sentence in re.split(r"(?<=[.!?])\\s+|\\n+", content):
+        if _METRIC_TERMS.search(sentence) and _NUMBER.search(sentence):
+            if not _QUALIFIERS.search(sentence):
+                flagged.append(sentence.strip()[:300])
+    return {"passed": not flagged, "flagged_claims": flagged, "scope": "heuristic review; not semantic fact verification"}
+
+
 def evaluate_report(report):
     conversation = report.get("conversation", [])
     agent_messages = [
@@ -87,6 +104,20 @@ def evaluate_report(report):
             "status": report.get("final_summary", {}).get("status", "missing"),
         },
     }
+    addressed = report.get("coordination", {}).get("directly_addressed", [])
+    successful_agents = {
+        str(item.get("from")) for item in conversation
+        if item.get("status") == "ok" and item.get("from")
+    }
+    missing_agents = sorted(set(addressed) - successful_agents)
+    checks["agent_participation"] = {
+        "passed": not missing_agents,
+        "addressed_agents": len(set(addressed)),
+        "successful_agents": len(set(addressed) & successful_agents),
+        "missing_or_failed_agents": missing_agents,
+    }
+    metric_audit = audit_metric_claims(report)
+    checks["unverified_metric_claims"] = metric_audit
     evidence_audit = audit_citation_evidence(report)
     checks["citation_excerpt_verification"] = {
         "passed": evidence_audit["passed"],
@@ -100,7 +131,7 @@ def evaluate_report(report):
         "type": "deterministic_process_diagnostics",
         "not_a_semantic_accuracy_score": True,
         "checks": checks,
-        "citation_evidence_audit": evidence_audit,
+        "citation_evidence_audit": evidence_audit,\n        "metric_claim_audit": metric_audit,
         "passed_checks": len(checks) - len(failed),
         "total_checks": len(checks),
         "failed_checks": failed,
