@@ -45,6 +45,26 @@ async function api(token, method, payload) {
   if(!response.ok || !data.ok) throw new Error("Telegram "+method+" failed: "+String(data.description||response.status));
   return data.result;
 }
+async function deliverAgentProgress(env, jobId, eventId, slug, chatId, message) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    const started = Date.now();
+    try {
+      await sendAgentMessage(env, slug, chatId, message);
+      await env.DB.prepare("INSERT INTO telegram_delivery_attempts(attempt_id,job_id,channel,attempt_number,outcome,error,latency_ms,created_at) VALUES(?,?, 'progress',?,'delivered',NULL,?,?)")
+        .bind(crypto.randomUUID(), jobId, attempt, Date.now() - started, Date.now()).run();
+      if (eventId) await env.DB.prepare("UPDATE agent_messages SET delivery_status='delivered' WHERE job_id=? AND event_id=?").bind(jobId, eventId).run();
+      return;
+    } catch (error) {
+      lastError = String(error && error.message || error).slice(0, 240);
+      await env.DB.prepare("INSERT INTO telegram_delivery_attempts(attempt_id,job_id,channel,attempt_number,outcome,error,latency_ms,created_at) VALUES(?,?, 'progress',?,'failed',?,?,?)")
+        .bind(crypto.randomUUID(), jobId, attempt, lastError, Date.now() - started, Date.now()).run();
+      if (attempt < 4) await new Promise(resolve => setTimeout(resolve, 350 * (2 ** (attempt - 1))));
+    }
+  }
+  throw new Error("Agent progress delivery exhausted retries: " + (lastError || "unknown"));
+}
+
 export async function sendAgentMessage(env, slug, chatId, message) {
   const config=botConfig(env,slug);
   if(!config) {
@@ -313,7 +333,19 @@ export async function handleAgentInternal(request,env,url) {
     const model=typeof body.model==="string"?body.model.slice(0,120):null;
     const recorded=await env.DB.prepare("INSERT OR IGNORE INTO agent_messages(message_id,job_id,event_id,from_agent,to_agent,message_type,content,created_at,delivery_status) VALUES(?,?,?, ?,NULL,'agent_contribution',?,?,?)")
       .bind(crypto.randomUUID(),jobId,eventId,from,content,now,agentStatus==="error"?"agent_error":"stored").run();
-    if(!recorded.meta || recorded.meta.changes!==1) return json({ok:true,duplicate:true,event_id:eventId});
+    if(!recorded.meta || recorded.meta.changes!==1) {
+      const prior=await env.DB.prepare("SELECT content,delivery_status FROM agent_messages WHERE job_id=? AND event_id=?").bind(jobId,eventId).first();
+      if(prior && prior.delivery_status!=="delivered") {
+        const meta=await env.DB.prepare("SELECT agent_slug FROM agent_job_meta WHERE job_id=?").bind(jobId).first();
+        const toLine=recipients.length?"\n↳ To: "+recipients.map(x=>x.replace(/_/g," ")).join(", "):"";
+        try {
+          await deliverAgentProgress(env,jobId,eventId,from,job.chat_id,"✦ "+from.replace(/_/g," ").toUpperCase()+toLine+"\n\n"+prior.content);
+        } catch(error) {
+          return json({ok:false,duplicate:true,stored:true,delivery_error:String(error.message||error).slice(0,180)},502);
+        }
+      }
+      return json({ok:true,duplicate:true,event_id:eventId});
+    }
     await env.DB.prepare("INSERT INTO agent_runtime_metrics(agent_id,events_total,errors_total,latency_ms_total,last_model,last_event_at) VALUES(?,1,?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET events_total=events_total+1,errors_total=errors_total+excluded.errors_total,latency_ms_total=latency_ms_total+excluded.latency_ms_total,last_model=COALESCE(excluded.last_model,last_model),last_event_at=excluded.last_event_at")
       .bind(from,agentStatus==="error"?1:0,latencyMs,model,now).run();
     for(const recipient of recipients) {
@@ -327,7 +359,7 @@ export async function handleAgentInternal(request,env,url) {
     const meta=await env.DB.prepare("SELECT agent_slug FROM agent_job_meta WHERE job_id=?").bind(jobId).first();
     const toLine=recipients.length?"\n↳ To: "+recipients.map(x=>x.replace(/_/g," ")).join(", "):"";
     try {
-      await sendAgentMessage(env,from,job.chat_id,"✦ "+from.replace(/_/g," ").toUpperCase()+toLine+"\n\n"+content);
+      await deliverAgentProgress(env,jobId,eventId,from,job.chat_id,"✦ "+from.replace(/_/g," ").toUpperCase()+toLine+"\n\n"+content);
       return json({ok:true,stored_for:recipients.length,personal_agent:meta&&meta.agent_slug||null});
     } catch(error) {
       return json({ok:false,stored:true,delivery_error:String(error.message||error).slice(0,180)},502);
