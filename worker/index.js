@@ -1,0 +1,93 @@
+const PAGE = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\n<meta name=\"theme-color\" content=\"#090d16\"><title>Agent Arena — Fast Chat</title>\n<style>\n:root{color-scheme:dark;font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;background:#090d16;color:#e8edf7}\n*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 20% 0%,#14213a 0,transparent 42%),#090d16}\n.shell{max-width:900px;margin:auto;min-height:100vh;display:flex;flex-direction:column;padding:0 16px}\nheader{display:flex;align-items:center;justify-content:space-between;padding:18px 0;border-bottom:1px solid #202b3c;gap:12px}\n.brand{display:flex;align-items:center;gap:11px}.mark{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#65d5c2,#5277ef);display:grid;place-items:center;color:#06111c;font-weight:900}\nh1{font-size:15px;margin:0;letter-spacing:.2px}.sub{font-size:11px;color:#91a0b7;margin-top:3px}\n.tools{display:flex;gap:8px;align-items:center}button,select,input{font:inherit}\nselect,.ghost{background:#111a29;color:#dce6f7;border:1px solid #29364a;border-radius:10px;padding:9px 11px;font-size:12px}\nmain{flex:1;display:flex;flex-direction:column;min-height:0}.welcome{margin:auto;text-align:center;max-width:520px;padding:42px 12px}.orb{width:62px;height:62px;border-radius:20px;background:linear-gradient(135deg,#1f756e,#3558ad);display:grid;place-items:center;font-size:28px;margin:0 auto 18px}\nh2{font-size:25px;margin:0 0 10px}.welcome p{color:#9aa9bf;line-height:1.6;font-size:14px}.chips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:20px}.chip{background:#111a29;border:1px solid #26364b;border-radius:999px;padding:9px 12px;color:#bdcbe0;font-size:12px;cursor:pointer}\n#messages{display:flex;flex-direction:column;gap:18px;padding:24px 0 18px;flex:1}.msg{display:flex;gap:11px;align-items:flex-start;max-width:100%}.avatar{width:29px;height:29px;flex:0 0 29px;border-radius:10px;background:#18283c;display:grid;place-items:center;font-size:12px;color:#85d9ce}.msg.user .avatar{background:#263354;color:#b8c8ff}.bubble{min-width:0;max-width:calc(100% - 42px);line-height:1.65;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}.who{font-size:11px;color:#8394ad;margin-bottom:5px}.msg.user .bubble{color:#dfe8fa}.msg.assistant .bubble{color:#e8edf7}.cursor{display:inline-block;width:7px;height:15px;background:#71d8ca;vertical-align:-2px;margin-left:2px;animation:blink 1s steps(2) infinite}@keyframes blink{50%{opacity:0}}\n.composer{position:sticky;bottom:0;padding:12px 0 max(14px,env(safe-area-inset-bottom));background:linear-gradient(transparent,#090d16 20%)}\n.panel{border:1px solid #2b394e;background:#101827;border-radius:16px;padding:10px;box-shadow:0 14px 50px #0005}\ntextarea{width:100%;resize:none;min-height:54px;max-height:180px;border:0;outline:0;background:transparent;color:#edf3ff;padding:7px 8px;font-size:14px;line-height:1.5}\n.bottom{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:4px 2px 0}.hint{font-size:10px;color:#73839b}\n.send{border:0;border-radius:11px;background:#72d7c7;color:#07131b;font-weight:750;padding:10px 17px;cursor:pointer}.send:disabled{opacity:.45;cursor:default}\n.status{font-size:11px;color:#8da0b9;padding:0 3px 8px;min-height:20px}.foot{font-size:10px;color:#64738a;text-align:center;padding:8px 0 16px}\na{color:#88cfc5}.hidden{display:none!important}\n@media(min-width:700px){.shell{padding:0 28px}#messages{padding:32px 0}.bubble{font-size:15px}}\n</style>\n</head>\n<body><div class=\"shell\">\n<header><div class=\"brand\"><div class=\"mark\">A</div><div><h1>AGENT ARENA</h1><div class=\"sub\">FAST CHAT · NVIDIA NIM</div></div></div>\n<div class=\"tools\"><select id=\"model\" aria-label=\"Model\"><option value=\"nvidia/nemotron-3.5-lightning-30b-a3b\">Lightning · fast</option><option value=\"nvidia/nemotron-3-nano-30b-a3b\">Nemotron Nano</option></select><button class=\"ghost\" id=\"new\">New chat</button></div></header>\n<main><div id=\"welcome\" class=\"welcome\"><div class=\"orb\">✦</div><h2>Think out loud.</h2><p>Your fast research companion is ready. Ask a question and watch the answer arrive live. This chat stays in this browser.</p><div class=\"chips\"><button class=\"chip\">Explain a difficult idea simply</button><button class=\"chip\">Challenge my hypothesis</button><button class=\"chip\">Find an unusual connection</button></div></div><div id=\"messages\" class=\"hidden\"></div></main>\n<div class=\"composer\"><div class=\"status\" id=\"status\">Ready · replies stream as they are generated</div><div class=\"panel\"><textarea id=\"prompt\" placeholder=\"Message Agent Arena…\" rows=\"2\"></textarea><div class=\"bottom\"><span class=\"hint\">Enter to send · Shift + Enter for newline</span><button class=\"send\" id=\"send\">Send ↑</button></div></div></div>\n<div class=\"foot\">Fast chat uses one model call. For the full 13-agent debate, use the Research Chat issue. <a href=\"https://github.com/varmaabhi47-alt/nvidia-agent-arena/issues/1\" target=\"_blank\" rel=\"noopener\">Open research room ↗</a></div>\n</div>\n<script>\nconst $=id=>document.getElementById(id);\nconst KEY=\"arena-fast-chat-v1\", AUTH=\"arena-fast-auth-v1\";\nlet history=[];let busy=false;\ntry{history=JSON.parse(localStorage.getItem(KEY)||\"[]\");if(!Array.isArray(history))history=[]}catch(e){history=[]}\nfunction save(){try{localStorage.setItem(KEY,JSON.stringify(history.slice(-40)))}catch(e){}}\nfunction render(){\n const box=$(\"messages\"), welcome=$(\"welcome\");\n box.innerHTML=\"\";\n if(!history.length){box.classList.add(\"hidden\");welcome.classList.remove(\"hidden\");return}\n welcome.classList.add(\"hidden\");box.classList.remove(\"hidden\");\n history.forEach(m=>{const row=document.createElement(\"div\");row.className=\"msg \"+m.role;const av=document.createElement(\"div\");av.className=\"avatar\";av.textContent=m.role===\"user\"?\"Y\":\"✦\";const wrap=document.createElement(\"div\");wrap.className=\"bubble\";const who=document.createElement(\"div\");who.className=\"who\";who.textContent=m.role===\"user\"?\"YOU\":\"ARENA\";const body=document.createElement(\"div\");body.textContent=m.content;wrap.append(who,body);row.append(av,wrap);box.append(row)});\n window.scrollTo(0,document.body.scrollHeight);\n}\nfunction status(s){$(\"status\").textContent=s}\nasync function send(){\n if(busy)return;const input=$(\"prompt\"),text=input.value.trim();if(!text)return;\n const access=localStorage.getItem(AUTH)||\"\";\n if(!access){const code=prompt(\"Enter your private Arena access code (configured by you in Cloudflare):\");if(!code)return;localStorage.setItem(AUTH,code)}\n history.push({role:\"user\",content:text});input.value=\"\";save();render();busy=true;$(\"send\").disabled=true;status(\"Connecting to NVIDIA…\");\n const assistant={role:\"assistant\",content:\"\"};history.push(assistant);render();\n const body=document.createElement(\"div\");const last=$(\"messages\").lastElementChild;if(last){const b=last.querySelector(\".bubble\");body.className=\"streaming\";b.append(body, Object.assign(document.createElement(\"span\"),{className:\"cursor\"}))}\n try{\n  const response=await fetch(\"/api/chat\",{method:\"POST\",headers:{\"content-type\":\"application/json\",\"x-arena-access\":localStorage.getItem(AUTH)||\"\"},body:JSON.stringify({model:$(\"model\").value,messages:history.slice(0,-1).slice(-20).map(m=>({role:m.role,content:m.content})),max_tokens:700})});\n  if(response.status===401){localStorage.removeItem(AUTH);throw new Error(\"Access code incorrect. Send again to re-enter it.\")}\n  if(!response.ok){let msg=\"NVIDIA request failed (\"+response.status+\")\";try{const j=await response.json();msg=j.error||msg}catch(e){}throw new Error(msg)}\n  if(!response.body)throw new Error(\"Streaming is unavailable in this browser.\");\n  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer=\"\";\n  status(\"Arena is thinking · streaming live\");\n  while(true){const part=await reader.read();if(part.done)break;buffer+=decoder.decode(part.value,{stream:true});const lines=buffer.split(\"\\n\");buffer=lines.pop()||\"\";for(const line of lines){if(!line.startsWith(\"data:\"))continue;const data=line.slice(5).trim();if(data===\"[DONE]\")continue;try{const packet=JSON.parse(data);const delta=packet.choices&&packet.choices[0]&&packet.choices[0].delta&&packet.choices[0].delta.content;if(typeof delta===\"string\"){assistant.content+=delta;body.textContent=assistant.content;window.scrollTo(0,document.body.scrollHeight)}}catch(e){}}}\n  status(\"Reply complete\");save();\n }catch(err){assistant.content=assistant.content||(\"⚠ \"+err.message);body.textContent=assistant.content;status(\"Could not complete · \"+err.message);save()}\n finally{const cursor=document.querySelector(\".cursor\");if(cursor)cursor.remove();busy=false;$(\"send\").disabled=false;save();render();input.focus()}\n}\n$(\"send\").addEventListener(\"click\",send);\n$(\"prompt\").addEventListener(\"keydown\",e=>{if(e.key===\"Enter\"&&!e.shiftKey){e.preventDefault();send()}});\n$(\"new\").addEventListener(\"click\",()=>{if(busy)return;history=[];save();render();status(\"New conversation\")});\ndocument.querySelectorAll(\".chip\").forEach(b=>b.addEventListener(\"click\",()=>{$(\"prompt\").value=b.textContent;$(\"prompt\").focus()}));\nrender();\n</script></body></html>";
+
+const DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b";
+const ALLOWED_MODELS = new Set([
+  "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "nvidia/nemotron-3-nano-30b-a3b"
+]);
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  });
+}
+
+async function sameSecret(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || !a || !b) return false;
+  const enc = new TextEncoder();
+  const [x, y] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b))
+  ]);
+  const xa = new Uint8Array(x), ya = new Uint8Array(y);
+  let diff = 0;
+  for (let i = 0; i < xa.length; i++) diff |= xa[i] ^ ya[i];
+  return diff === 0;
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/health") {
+      return json({ ok: true, service: "nvidia-agent-arena-fast-chat", configured: Boolean(env.NVIDIA_API_KEY && env.ARENA_ACCESS_CODE), model: env.CHAT_MODEL || DEFAULT_MODEL });
+    }
+    if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
+      return new Response(PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+    }
+    if (url.pathname !== "/api/chat" || request.method !== "POST") {
+      return json({ error: "Not found" }, 404);
+    }
+    const origin = request.headers.get("Origin");
+    if (origin && origin !== url.origin) return json({ error: "Cross-origin requests are not allowed." }, 403);
+    if (!env.NVIDIA_API_KEY || !env.ARENA_ACCESS_CODE) {
+      return json({ error: "Chat is not configured yet. Add NVIDIA_API_KEY and ARENA_ACCESS_CODE as Worker secrets in Cloudflare." }, 503);
+    }
+    if (!await sameSecret(request.headers.get("x-arena-access"), env.ARENA_ACCESS_CODE)) {
+      return json({ error: "Access code required or incorrect." }, 401);
+    }
+    const length = Number(request.headers.get("content-length") || 0);
+    if (length > 50000) return json({ error: "Request is too large." }, 413);
+    let input;
+    try { input = await request.json(); } catch { return json({ error: "Invalid JSON request." }, 400); }
+    const model = ALLOWED_MODELS.has(input.model) ? input.model : (env.CHAT_MODEL || DEFAULT_MODEL);
+    const messages = Array.isArray(input.messages) ? input.messages.slice(-20) : [];
+    if (!messages.length || messages.some(m => !m || !["user", "assistant"].includes(m.role) || typeof m.content !== "string" || m.content.length > 12000)) {
+      return json({ error: "Messages must contain user/assistant text only, with each message under 12,000 characters." }, 400);
+    }
+    const payload = {
+      model,
+      messages: [{ role: "system", content: "You are Agent Arena, a fast, thoughtful research companion. Be direct, conversational, and useful. For scientific claims, distinguish established evidence from hypotheses and never invent citations, experiments, or results. When asked for deep multi-disciplinary research, explain that the separate 13-agent Research Chat is available." }, ...messages],
+      max_tokens: Math.min(Math.max(Number(input.max_tokens) || 700, 64), 1200),
+      temperature: 0.35,
+      stream: true
+    };
+    let upstream;
+    try {
+      upstream = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Authorization": "Bearer " + env.NVIDIA_API_KEY,
+          "Content-Type": "application/json",
+          "Accept": "text/event-stream"
+        },
+        body: JSON.stringify(payload)
+      });
+    } catch {
+      return json({ error: "Could not connect to NVIDIA. Try again shortly." }, 502);
+    }
+    if (!upstream.ok) {
+      const detail = (await upstream.text()).slice(0, 1200);
+      return json({ error: "NVIDIA returned " + upstream.status + ": " + detail }, upstream.status);
+    }
+    return new Response(upstream.body, {
+      status: 200,
+      headers: {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        "x-accel-buffering": "no",
+        "x-content-type-options": "nosniff"
+      }
+    });
+  }
+};
