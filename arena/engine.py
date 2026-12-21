@@ -281,6 +281,8 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             "status": status,
             "text": str(result.get("message", ""))[:3200],
             "sequence": sequence,
+            "latency_seconds": result.get("latency_seconds", 0),
+            "model": result.get("model", models.get(role, model)),
             "to": recipients,
         }, ensure_ascii=False), flush=True)
 
