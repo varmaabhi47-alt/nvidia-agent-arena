@@ -21,7 +21,7 @@ def main():
     commands.add_parser("models")
     run = commands.add_parser("run")
     run.add_argument("task")
-    run.add_argument("--max-calls", type=int, choices=(6, 10, 12, 16), default=12)
+    run.add_argument("--max-calls", type=int, choices=(6, 10, 12, 16, 50, 100, 200, 500), default=50)
     run.add_argument("--max-tokens", type=int, default=500)
     run.add_argument("--auto-model", action="store_true", help="Choose an available chat model automatically")
     args = parser.parse_args()
