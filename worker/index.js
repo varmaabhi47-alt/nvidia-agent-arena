@@ -235,10 +235,10 @@ async function telegramWebhook(request, env) {
       try {
         await telegramSend(env, message.chat.id, trigger.ok
           ? "Your message arrived. A previous mission is already queued; I've triggered the Arena runner to process it."
-          : "A previous mission is already queued. I tried to start the runner, but GitHub returned " + (trigger.status || trigger.reason) + ". Your queued mission is preserved.");
+          : "A previous mission is already queued. I tried to start the runner, but GitHub returned " + (trigger.status || trigger.reason) + ". Your queued mission is preserved.", threadId);
       } catch {}
     } else {
-      try { await telegramSend(env, message.chat.id, "Arena is currently running another mission. Please wait for its reply before sending another."); } catch {}
+      try { await telegramSend(env, message.chat.id, "Arena is currently running another mission. Please wait for its reply before sending another.", threadId); } catch {}
     }
     return json({ ok: true, existing_job: active.job_id, status: active.status });
   }
@@ -250,7 +250,7 @@ async function telegramWebhook(request, env) {
       "SELECT ?, ?, ?, ?, ?, 'queued', ? WHERE (SELECT COUNT(*) FROM telegram_jobs WHERE status IN ('queued','running')) = 0"
     ).bind(jobId, updateId, String(message.chat.id), userId, routedText, Date.now()).run();
     if (!inserted.meta || inserted.meta.changes !== 1) {
-      await telegramSend(env, message.chat.id, "Arena is busy with another mission. Please try again when its current mission finishes.");
+      await telegramSend(env, message.chat.id, "Arena is busy with another mission. Please try again when its current mission finishes.", threadId);
       return json({ ok: true });
     }
   } catch (error) {
