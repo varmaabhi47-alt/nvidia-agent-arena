@@ -61,7 +61,7 @@ export async function sendAgentMessage(env, slug, chatId, message) {
 }
 async function dispatch(env) {
   if(!env.ARENA_GITHUB_TOKEN) return {ok:false,reason:"missing_token"};
-  const ref=env.ARENA_RUNNER_REF || "main";
+  const ref=env.ARENA_RUNNER_REF || "integration/telegram-mesh-grounded-engine";
   const response=await fetch("https://api.github.com/repos/varmaabhi47-alt/nvidia-agent-arena/actions/workflows/telegram-agent.yml/dispatches",{
     method:"POST",
     headers:{
