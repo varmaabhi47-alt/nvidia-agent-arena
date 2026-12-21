@@ -140,6 +140,12 @@ Previous role mentions such as `@literature_scout`, `@lead_researcher`, and `@sk
 - Reports are retained as Actions artifacts for 7 days.
 - Never print, commit, or share the API key.
 
+## Optional PydanticAI inference adapter
+
+The default transport remains the existing OpenAI-compatible NVIDIA SDK. A selectable PydanticAI adapter is available for controlled comparison; it uses PydanticAI's OpenAI-compatible Chat Completions provider, keeps the NVIDIA-specific `reasoning_budget`, and disables retries in both PydanticAI and the underlying SDK. It is not enabled by default and does not change the 13-agent architecture.
+
+Run a mission with `python -m arena.cli run \"Your mission\" --auto-model --client-backend pydantic_ai --max-calls 6`. Use `--client-backend openai` to retain the baseline. Both paths share the same call budget and output contract. The adapter is an experiment until its live one-call smoke test and regression workflow pass.
+
 ## Local use
 
 Python 3.10+ and an NVIDIA API key are required.
