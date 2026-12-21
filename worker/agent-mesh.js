@@ -140,7 +140,7 @@ async function personalAgentChat(env, slug, userId, chatId, updateId, text) {
   return json({ok:true,mode:"personal_chat",agent:slug});
 }
 
-export async function handleAgentWebhook(request,env,slug) {
+export async function handleAgentWebhook(request,env,slug,ctx) {
   const config=botConfig(env,slug);
   if(!config || !env.DB || !env.TELEGRAM_INTERNAL_SECRET) return json({error:"Agent bot is not configured."},503);
   if(!await secretEqual(request.headers.get("X-Telegram-Bot-Api-Secret-Token"),config.webhook_secret)) return json({error:"Unauthorized"},403);
@@ -175,7 +175,14 @@ export async function handleAgentWebhook(request,env,slug) {
     return json({ok:true,cleared:true});
   }
   const mission=text.match(/^\/mission(?:@\w+)?(?:\s+([\s\S]+))?$/i);
-  if(!mission) return personalAgentChat(env,slug,userId,chatId,Number.isSafeInteger(update.update_id)?String(update.update_id):"",text);
+  if(!mission) {
+    const work=personalAgentChat(env,slug,userId,chatId,Number.isSafeInteger(update.update_id)?String(update.update_id):"",text);
+    if(ctx && typeof ctx.waitUntil==="function") {
+      ctx.waitUntil(work.catch(()=>{}));
+      return json({ok:true,accepted:true,mode:"personal_chat"});
+    }
+    return work;
+  }
   const task=(mission[1]||"").trim();
   if(!task) {
     try{await api(config.token,"sendMessage",{chat_id:chatId,text:"Add a task after /mission. Example: /mission Investigate whether this mechanism can improve battery thermal management."})}catch{}
@@ -222,16 +229,29 @@ export async function handleAgentWebhook(request,env,slug) {
     return json({ok:false,error:"queue_failed"},503);
   }
   await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'busy',?)").bind(slug,now).run();
-  let started;
-  try { started=await dispatch(env); } catch(error) { started={ok:false,reason:"dispatch_network_error"}; }
-  if(!started.ok) {
-    await env.DB.prepare("UPDATE telegram_jobs SET status='failed',finished_at=? WHERE job_id=? AND status='queued'").bind(Date.now(),jobId).run();
-    await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'error',?)").bind(slug,Date.now()).run();
-    try{await api(config.token,"sendMessage",{chat_id:chatId,text:"I saved your mission, but GitHub Actions could not start it. The queue entry was marked failed rather than left stuck. Check the Arena runner token and workflow permissions."})}catch{}
-    return json({ok:false,job_id:jobId,dispatched:false},503);
+  const startMission=async()=>{
+    let started;
+    try { started=await dispatch(env); } catch(error) { started={ok:false,reason:"dispatch_network_error"}; }
+    if(!started.ok) {
+      await env.DB.prepare("UPDATE telegram_jobs SET status='failed',finished_at=? WHERE job_id=? AND status='queued'").bind(Date.now(),jobId).run();
+      await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'error',?)").bind(slug,Date.now()).run();
+      try{await api(config.token,"sendMessage",{chat_id:chatId,text:"I saved your mission, but GitHub Actions could not start it. The queue entry was marked failed rather than left stuck. Check the Arena runner token and workflow permissions."})}catch{}
+      return json({ok:false,job_id:jobId,dispatched:false},503);
+    }
+    try{await api(config.token,"sendMessage",{chat_id:chatId,text:"Mission accepted. The 13-agent Arena is starting; I'll send progress and the final synthesis here."})}catch{}
+    return json({ok:true,job_id:jobId,dispatched:true,mode:"arena_mission"});
+  };
+  if(ctx && typeof ctx.waitUntil==="function") {
+    ctx.waitUntil(startMission().catch(async()=>{
+      try {
+        await env.DB.prepare("UPDATE telegram_jobs SET status='failed',finished_at=? WHERE job_id=? AND status='queued'").bind(Date.now(),jobId).run();
+        await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'error',?)").bind(slug,Date.now()).run();
+        await api(config.token,"sendMessage",{chat_id:chatId,text:"The Arena runner could not be started. The mission was marked failed; please retry."});
+      } catch {}
+    }));
+    return json({ok:true,job_id:jobId,accepted:true,mode:"arena_mission"});
   }
-  try{await api(config.token,"sendMessage",{chat_id:chatId,text:"Mission accepted. The 13-agent Arena is starting; I'll send progress and the final synthesis here."})}catch{}
-  return json({ok:true,job_id:jobId,dispatched:true,mode:"arena_mission"});
+  return startMission();
 }
 export async function handleAgentInternal(request,env,url) {
   const expected="Bearer "+(env.TELEGRAM_INTERNAL_SECRET||"");
