@@ -90,6 +90,10 @@ def _extract_json_object(raw):
         elif char == "}":
             depth -= 1
             if depth == 0:
+                # A valid object followed by commentary is still a protocol violation:
+                # accepting the prefix can hide contradictory or fabricated extra output.
+                if text[index + 1:].strip():
+                    return None
                 try:
                     value = json.loads(text[start:index + 1])
                     return value if isinstance(value, dict) else None
