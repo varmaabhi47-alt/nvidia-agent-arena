@@ -30,12 +30,13 @@ def test_nvidia_client_single_budgeted_call():
     fake = FakeCompletions()
     instance = NvidiaClient.__new__(NvidiaClient)
     instance.client = SimpleNamespace(chat=SimpleNamespace(completions=fake))
-    result = instance.chat("test-model", "system", "user", 1000, 0.2, reasoning_budget=200)
+    result = instance.chat("test-model", "Return ONLY compact valid JSON", "user", 1000, 0.2, reasoning_budget=200)
     assert fake.calls == 1, "one client invocation must equal one NVIDIA API call"
     assert result["finish_reason"] == "length"
     assert len(result["attempts"]) == 1 and result["retry_count"] == 0
     assert fake.kwargs["max_tokens"] == 1000
     assert fake.kwargs["extra_body"]["reasoning_budget"] == 200
+    assert fake.kwargs["response_format"] == {"type": "json_object"}
 
 
 
@@ -73,7 +74,7 @@ def test_pydantic_client_single_budgeted_call():
                     with patch.object(openai_compatible, "OpenAICompatibleProvider", lambda *a, **k: object()):
                         from .pydantic_client import NvidiaPydanticClient
                         client = NvidiaPydanticClient("test-key", "https://example.invalid/v1")
-                        result = client.chat("test-model", "system", "user", 700, 0.1, reasoning_budget=128)
+                        result = client.chat("test-model", "Return ONLY compact valid JSON", "user", 700, 0.1, reasoning_budget=128)
 
     assert calls["run"] == 1 and calls["closed"] == 1
     assert result["text"] == "adapter works"
@@ -82,6 +83,7 @@ def test_pydantic_client_single_budgeted_call():
     assert result["retry_count"] == 0 and len(result["attempts"]) == 1
     assert calls["settings"]["max_tokens"] == 700
     assert calls["settings"]["extra_body"]["reasoning_budget"] == 128
+    assert calls["settings"]["extra_body"]["response_format"] == {"type": "json_object"}
 
 
 def test_verbatim_citation_evidence_audit():
