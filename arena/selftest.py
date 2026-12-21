@@ -3,10 +3,33 @@ from .engine import execute, normalize_task_proposals, resolve_initial_agents, e
 from .research import format_research_context
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
+from .client import NvidiaClient
 import inspect
+from types import SimpleNamespace
+
+
+def test_nvidia_client_empty_retry():
+    class FakeCompletions:
+        def __init__(self):
+            self.calls = 0
+        def create(self, **kwargs):
+            self.calls += 1
+            content = None if self.calls == 1 else "Recovered response"
+            message = SimpleNamespace(content=content, refusal=None)
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=message, finish_reason="stop")],
+                usage=SimpleNamespace(prompt_tokens=12, completion_tokens=0 if content is None else 4),
+            )
+    fake = FakeCompletions()
+    instance = NvidiaClient.__new__(NvidiaClient)
+    instance.client = SimpleNamespace(chat=SimpleNamespace(completions=fake))
+    result = instance.chat("test-model", "system", "user", 100, 0.2)
+    assert result["text"] == "Recovered response"
+    assert result["retry_count"] == 1 and len(result["attempts"]) == 2
 
 
 def run_tests():
+    test_nvidia_client_empty_retry()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -96,6 +119,7 @@ def run_tests():
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
+    print("PASS: bounded retry and diagnostics for empty NVIDIA completions")
     print("PASS: offline self-test (no NVIDIA API calls)")
 
 
