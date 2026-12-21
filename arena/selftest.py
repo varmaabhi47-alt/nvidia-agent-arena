@@ -4,11 +4,11 @@ import tempfile
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_json_object, normalize_tool_request
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution
 from .research import (canonical_paper_key, deduplicate_papers, format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
-from .evidence import audit_citation_evidence, append_verbatim_source_excerpts
+from .evidence import audit_citation_evidence, append_verbatim_source_excerpts, build_shared_evidence_context
 from .contracts import validate_agent_message
-from .research import fetch_open_access_full_text, expand_openalex_citation_graph
+from .research import fetch_open_access_full_text, expand_openalex_citation_graph, normalize_open_access_url
 from .evaluation import audit_metric_claims, audit_transfer_assessments, audit_synthesis_claims, evaluate_report
-from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
+from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https, _normalize_search_query, _normalize_public_url
 from .sandbox import validate_patch
 from .client import NvidiaClient
 import inspect
@@ -126,9 +126,10 @@ def test_full_text_evidence_audit_and_oa_pdf_fetch():
         def read(self, limit): return b"%PDF-1.4 test"
     with patch.object(research.urllib.request, "urlopen", return_value=FakeResponse()):
         with patch.object(research, "PdfReader", FakeReader):
-            fetched = fetch_open_access_full_text([{
-                "reference": "R1", "open_access_pdf_url": "https://repository.example/open-paper.pdf"
-            }])
+            with patch("arena.internet._validate_public_https", return_value=None):
+                fetched = fetch_open_access_full_text([{
+                    "reference": "R1", "open_access_pdf_url": "https://repository.example/open-paper.pdf"
+                }])
     assert fetched[0]["status"] == "fetched"
     report = {
         "research": {"papers": [{"abstract": "Short abstract.", "full_text": fetched[0]["text"]}]},
@@ -570,6 +571,56 @@ def test_final_summary_gets_only_verbatim_source_excerpt():
     assert "semantic entailment verdict" in text
 
 
+
+
+def test_bounded_same_agent_contract_repair():
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None):
+            self.calls.append({"system": system, "user": user})
+            if len(self.calls) == 1:
+                return {"text": "not valid json", "prompt_tokens": 10, "completion_tokens": 5, "latency_seconds": 0.1}
+            payload = {
+                "message": "Recovered a valid specialist contribution with bounded repair.",
+                "to": [], "tool_calls": [], "tasks": [], "code_patch": "", "transfer_assessments": []
+            }
+            return {"text": json.dumps(payload), "prompt_tokens": 20, "completion_tokens": 8, "latency_seconds": 0.2}
+    client = FakeClient()
+    result = run_agent_turn(
+        client, "science_intelligence", "Find source-backed methods.", [],
+        "test-model", 900, research_context="Shared evidence context.",
+        max_repair_attempts=1,
+    )
+    assert len(client.calls) == 2
+    assert "VALIDATION ERRORS" in client.calls[1]["user"] or "ACTUAL PYDANTIC VALIDATION ERRORS" in client.calls[1]["user"]
+    assert result["protocol_valid"] is True and result["repair_succeeded"] is True
+    assert result["transport_attempts"] == 2 and result["retry_count"] == 1
+    assert result["prompt_tokens"] == 30 and result["completion_tokens"] == 13
+
+
+def test_shared_evidence_registry_and_url_query_recovery():
+    papers = [{
+        "reference": "R1", "title": "Public paper",
+        "abstract": "A verified abstract sentence contains enough words to qualify as an exact source excerpt for all agents."
+    }]
+    context, registry = build_shared_evidence_context(papers)
+    assert len(registry) == 1 and registry[0]["reference"] == "R1"
+    assert registry[0]["evidence_level"] == "abstract_only"
+    assert "R1" in context and registry[0]["excerpt"] in context
+    assert _normalize_search_query({"query": "Search: robust transfer mechanism"}) == "robust transfer mechanism"
+    assert _normalize_public_url("http://arxiv.org/abs/2401.12345#page=2") == "https://arxiv.org/abs/2401.12345"
+    assert normalize_open_access_url("http://arxiv.org/abs/2401.12345") == "https://arxiv.org/abs/2401.12345"
+    assert normalize_open_access_url("http://127.0.0.1/private.pdf") == ""
+
+
+def test_failed_specialist_recovery_is_targeted_and_budgeted():
+    source = open("arena/engine.py", encoding="utf-8").read()
+    assert 'if status == "error" and result.get("protocol_valid") is False' in source
+    assert 'pending.append((role, task_id))' in source
+    assert 'max_repair_attempts=min(1, max(0, (max_calls - 2) - calls_used - 1))' in source
+    assert '"transport_attempts": attempts' in source
+
 def run_tests():
     test_cross_source_paper_identity_deduplication()
     test_arxiv_search_relaxes_once_when_strict_query_is_empty()
@@ -591,7 +642,7 @@ def run_tests():
     test_transfer_prior_art_screen()
     test_mechanism_transfer_assessment_gate()
     test_strict_agent_contract_and_transfer_batch()
-    test_final_summary_gets_only_verbatim_source_excerpt()
+    test_final_summary_gets_only_verbatim_source_excerpt()\n    test_bounded_same_agent_contract_repair()\n    test_shared_evidence_registry_and_url_query_recovery()\n    test_failed_specialist_recovery_is_targeted_and_budgeted()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
