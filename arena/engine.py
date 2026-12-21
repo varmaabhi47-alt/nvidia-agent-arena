@@ -1,10 +1,12 @@
 import json
 import os
-import time
 import re
+import time
 from collections import deque
 from datetime import datetime, timezone
+
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
+
 
 def resolve_initial_agents(task):
     latest = task.rsplit("LATEST USER MESSAGE:", 1)[-1] if "LATEST USER MESSAGE:" in task else task
@@ -22,6 +24,7 @@ def resolve_initial_agents(task):
             selected.append(canonical)
     return list(dict.fromkeys(selected)) or ["mission_commander"]
 
+
 def expand_recipients(recipients, current_role):
     expanded = []
     for recipient in recipients:
@@ -34,6 +37,46 @@ def expand_recipients(recipients, current_role):
             expanded.append(recipient)
     return list(dict.fromkeys(role for role in expanded if role != current_role))
 
+
+def normalize_task_proposals(proposals, created_by, existing_tasks):
+    """Validate and bound agent-proposed work packages before they enter the queue."""
+    if not isinstance(proposals, list):
+        return []
+    known = {
+        (str(item.get("owner", "")).lower(), re.sub(r"\s+", " ", str(item.get("title", "")).strip()).lower())
+        for item in existing_tasks
+    }
+    accepted = []
+    for proposal in proposals[:2]:
+        if not isinstance(proposal, dict):
+            continue
+        owner = str(proposal.get("owner", "")).strip().lower()
+        owner = ROLE_ALIASES.get(owner, owner)
+        title = re.sub(r"\s+", " ", str(proposal.get("title", "")).strip())
+        description = str(proposal.get("description", "")).strip()
+        criteria = str(proposal.get("acceptance_criteria", "")).strip()
+        priority = str(proposal.get("priority", "normal")).lower()
+        if owner not in ROLES or not title or not description or not criteria:
+            continue
+        if len(title) > 160 or len(description) > 700 or len(criteria) > 400:
+            continue
+        if priority not in ("high", "normal", "low"):
+            priority = "normal"
+        key = (owner, title.lower())
+        if key in known:
+            continue
+        known.add(key)
+        accepted.append({
+            "title": title,
+            "owner": owner,
+            "description": description,
+            "acceptance_criteria": criteria,
+            "priority": priority,
+            "created_by": created_by,
+        })
+    return accepted
+
+
 def execute(client, task, models, max_calls=50, max_tokens=500):
     if max_calls not in (6, 10, 12, 16, 50, 100, 200, 500):
         raise ValueError("max_calls must be one of 6, 10, 12, 16, 50, 100, 200 or 500")
@@ -45,29 +88,59 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         "models": models,
         "limits": {"max_calls": max_calls, "max_tokens_per_call": max_tokens},
         "conversation": [],
-        "organization": {"style": "flat, division-based, outcome ownership", "divisions": DIVISIONS, "agent_roster": list(ROLES)},
-        "coordination": {"style": "agent-directed shared-transcript collaboration", "turn_limit": max_calls - 1, "agent_roster": list(ROLES), "directly_addressed": []},
+        "task_board": [],
+        "organization": {
+            "style": "flat, division-based, outcome ownership",
+            "divisions": DIVISIONS,
+            "agent_roster": list(ROLES),
+        },
+        "coordination": {
+            "style": "agent-directed collaboration with bounded autonomous task planning",
+            "turn_limit": max_calls - 1,
+            "agent_roster": list(ROLES),
+            "directly_addressed": [],
+            "autonomy": "within this user-triggered mission only",
+        },
     }
 
-    pending = deque(resolve_initial_agents(task))
-    queued = set(pending)
-    report["coordination"]["directly_addressed"] = list(pending)
+    pending = deque((role, None) for role in resolve_initial_agents(task))
+    queued = {role for role, _ in pending}
+    report["coordination"]["directly_addressed"] = [role for role, _ in pending]
     turns_by_agent = {role: 0 for role in ROLES}
     calls_used = 0
+
     while pending and calls_used < max_calls - 1:
-        role = pending.popleft()
+        role, task_id = pending.popleft()
         queued.discard(role)
         turns_by_agent[role] += 1
+
+        owned = [
+            item for item in report["task_board"]
+            if item["owner"] == role and item["status"] == "assigned"
+        ]
+        for item in owned:
+            item["status"] = "in_progress"
+
         try:
-            result = run_agent_turn(client, role, task, report["conversation"], models.get(role, model), max_tokens)
+            result = run_agent_turn(
+                client, role, task, report["conversation"],
+                models.get(role, model), max_tokens, owned_tasks=owned,
+            )
             status = "ok"
         except Exception as exc:
-            result = {"message": f"{type(exc).__name__}: {exc}", "to": [], "protocol_valid": False}
+            result = {"message": f"{type(exc).__name__}: {exc}", "to": [], "tasks": [], "protocol_valid": False}
             status = "error"
+
         calls_used += 1
+        sequence = len(report["conversation"]) + 1
+        for item in owned:
+            item["status"] = "contribution_received" if status == "ok" else "blocked"
+            item["response_sequence"] = sequence
+            item["verification_required"] = True
+
         recipients = expand_recipients(result.get("to", []), role)
         report["conversation"].append({
-            "sequence": len(report["conversation"]) + 1,
+            "sequence": sequence,
             "from": role,
             "division": next((d for d, members in DIVISIONS.items() if role in members), "unassigned"),
             "to": recipients if recipients else "conversation ended",
@@ -76,22 +149,51 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             "protocol_valid": result.get("protocol_valid", False),
             "latency_seconds": result.get("latency_seconds"),
             "model": result.get("model", models.get(role, model)),
+            "worked_task_ids": [item["id"] for item in owned],
         })
+
+        proposals = normalize_task_proposals(result.get("tasks", []), role, report["task_board"])
+        for proposal in proposals:
+            if len(report["task_board"]) >= 30:
+                break
+            new_id = f"T{len(report['task_board']) + 1:03d}"
+            item = {
+                "id": new_id,
+                **proposal,
+                "status": "assigned",
+                "created_sequence": sequence,
+                "response_sequence": None,
+                "verification_required": True,
+            }
+            report["task_board"].append(item)
+            if proposal["owner"] not in queued:
+                pending.append((proposal["owner"], new_id))
+                queued.add(proposal["owner"])
+
         for recipient in recipients:
             if recipient not in queued:
-                pending.append(recipient)
+                pending.append((recipient, None))
                 queued.add(recipient)
 
-    report["coordination"]["pending_recipients_at_limit"] = list(pending)
+    report["coordination"]["pending_recipients_at_limit"] = [role for role, _ in pending]
     report["coordination"]["turns_by_agent"] = turns_by_agent
-    report["coordination"]["stop_reason"] = "agent discussion ended" if not pending else "call budget reached"
+    report["coordination"]["stop_reason"] = "no queued work remains" if not pending else "call budget reached"
+    report["coordination"]["autonomous_tasks_created"] = len(report["task_board"])
+    report["coordination"]["tasks_requiring_verification"] = sum(
+        1 for item in report["task_board"] if item["verification_required"]
+    )
+
     final = {"status": "skipped"}
     if calls_used < max_calls:
         try:
-            final = {"status": "ok", **run_coordinator(client, task, report["conversation"], models.get("judge", model), max_tokens)}
+            final = {
+                "status": "ok",
+                **run_coordinator(client, task, report["conversation"], models.get("judge", model), max_tokens),
+            }
         except Exception as exc:
             final = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
         calls_used += 1
+
     report["final_summary"] = final
     report["calls_attempted"] = calls_used
     report["duration_seconds"] = round(time.perf_counter() - started, 3)
