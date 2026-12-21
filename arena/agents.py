@@ -68,7 +68,7 @@ def _extract_json_object(raw):
         text = re.sub(r"^\`\`\`(?:json)?\s*", "", text, flags=re.I)
         text = re.sub(r"\s*\`\`\`$", "", text)
     start = text.find("{")
-    if start < 0:
+    if start < 0 or text[:start].strip():
         return None
     depth = 0
     in_string = False
