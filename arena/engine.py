@@ -138,6 +138,11 @@ def build_deterministic_synthesis(task, conversation, error):
 
 
 def execute(client, task, models, max_calls=12, max_tokens=500, resume_state=None, checkpoint_callback=None):
+    if resume_state:
+        saved_limits = resume_state.get("report", {}).get("limits", {})
+        max_calls = int(saved_limits.get("max_calls", max_calls))
+        max_tokens = int(saved_limits.get("max_tokens_per_call", max_tokens))
+        models = resume_state.get("report", {}).get("models", models)
     if max_calls not in (6, 10, 12, 16):
         raise ValueError("max_calls must be one of 6, 10, 12 or 16")
     started = time.perf_counter()
