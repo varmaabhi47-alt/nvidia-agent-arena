@@ -121,45 +121,87 @@ async function telegramFastReply(env, chatId, userText, threadId = null) {
     await telegramSend(env, chatId, "Fast chat is not configured right now. Please try again later.", threadId);
     return;
   }
-  const response = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "Authorization": "Bearer " + env.NVIDIA_API_KEY, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: env.CHAT_MODEL || DEFAULT_MODEL,
-      messages: [
-        { role: "system", content: "You are Agent Arena's fast conversational agent. Answer ordinary questions, greetings, explanations and brainstorming directly and quickly. Do not pretend to have launched the research team, searched sources, run code, or verified anything. If the user asks for a substantial research, engineering, investigation, implementation or multi-step task, briefly tell them to resend it prefixed with @team to launch the full research mission." },
-        { role: "user", content: userText }
-      ],
-      max_tokens: 700,
-      temperature: 0.35,
-      stream: false
-    })
-  });
-  if (!response.ok) {
-    const detail = (await response.text()).slice(0, 500);
-    await telegramSend(env, chatId, "Fast chat couldn't reach NVIDIA (" + response.status + "). " + detail, threadId);
+  const model = env.CHAT_MODEL || DEFAULT_MODEL;
+  const messages = [
+    { role: "system", content: "You are Agent Arena's fast conversational agent. Answer ordinary questions, greetings, explanations and brainstorming directly and quickly. Do not pretend to have launched the research team, searched sources, run code, or verified anything. If the user asks for a substantial research, engineering, investigation, implementation or multi-step task, briefly tell them to resend it prefixed with @team to launch the full research mission." },
+    { role: "user", content: userText }
+  ];
+  let lastFailure = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    let response;
+    try {
+      response = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + env.NVIDIA_API_KEY, "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({ model, messages, max_tokens: 700, temperature: 0.35, stream: false })
+      });
+    } catch (error) {
+      lastFailure = { kind: "network_error", message: String(error && error.message || error).slice(0, 180) };
+      console.error("ARENA_FASTCHAT_DIAG", JSON.stringify({ attempt, model, ...lastFailure }));
+      if (attempt < 2) continue;
+      await telegramSend(env, chatId, "Fast chat couldn't connect to NVIDIA after one retry. Please try again shortly.", threadId);
+      return;
+    }
+
+    const requestId = response.headers.get("request-id") || response.headers.get("x-request-id") || "";
+    const contentType = response.headers.get("content-type") || "";
+    let raw = "";
+    try { raw = await response.text(); } catch (error) {
+      lastFailure = { kind: "body_read_error", status: response.status, requestId, message: String(error && error.message || error).slice(0, 160) };
+    }
+    let data = null;
+    try { data = raw ? JSON.parse(raw) : null; } catch {}
+    const choice = data && Array.isArray(data.choices) ? data.choices[0] : null;
+    const message = choice && choice.message;
+    let answer = message && message.content;
+    if (Array.isArray(answer)) {
+      answer = answer.map(part => typeof part === "string" ? part : (part && (part.text || part.content)) || "").join("\\n");
+    }
+    if (typeof answer !== "string" || !answer.trim()) {
+      answer = choice && typeof choice.text === "string" ? choice.text : "";
+    }
+    const providerError = data && data.error;
+    const diagnostic = {
+      attempt, model, status: response.status, ok: response.ok, contentType,
+      requestId: String((data && (data.id || data.request_id)) || requestId || "").slice(0, 80),
+      hasChoices: Boolean(data && Array.isArray(data.choices)),
+      choiceCount: data && Array.isArray(data.choices) ? data.choices.length : 0,
+      finishReason: choice && choice.finish_reason || null,
+      contentTypeShape: Array.isArray(message && message.content) ? "array" : typeof (message && message.content),
+      hasLegacyText: Boolean(choice && typeof choice.text === "string" && choice.text.trim()),
+      providerError: providerError ? String(providerError.message || providerError.type || "provider_error").slice(0, 180) : null,
+      bodyLength: raw.length
+    };
+    console.log("ARENA_FASTCHAT_DIAG", JSON.stringify(diagnostic));
+
+    if (response.ok && typeof answer === "string" && answer.trim()) {
+      await telegramSend(env, chatId, answer.trim(), threadId);
+      return;
+    }
+
+    lastFailure = {
+      kind: !response.ok ? "upstream_http_error" : (!data ? "invalid_json" : "empty_completion"),
+      status: response.status,
+      requestId: diagnostic.requestId,
+      finishReason: diagnostic.finishReason,
+      providerError: diagnostic.providerError
+    };
+    // Retry only transient upstream failures or empty/invalid completions; do not retry auth or bad-request errors.
+    const retryable = response.status === 429 || response.status >= 500 || response.ok;
+    if (attempt < 2 && retryable) continue;
+
+    if (!response.ok) {
+      const safeDetail = providerError ? String(providerError.message || providerError.type || "Provider error").slice(0, 180) : "Upstream request failed.";
+      await telegramSend(env, chatId, "Fast chat couldn't complete (NVIDIA HTTP " + response.status + "). " + safeDetail + (diagnostic.requestId ? " Request: " + diagnostic.requestId : ""), threadId);
+    } else {
+      await telegramSend(env, chatId, "NVIDIA returned an empty or unreadable completion after one retry. " +
+        (diagnostic.requestId ? "Request: " + diagnostic.requestId + ". " : "") +
+        "The failure details have been logged without storing your message or response.", threadId);
+    }
     return;
   }
-  let data;
-  try { data = await response.json(); } catch {
-    await telegramSend(env, chatId, "NVIDIA returned an unreadable response. Please retry, or use @team for a full mission.", threadId);
-    return;
-  }
-  const choice = data && Array.isArray(data.choices) ? data.choices[0] : null;
-  const message = choice && choice.message;
-  let answer = message && message.content;
-  if (Array.isArray(answer)) {
-    answer = answer.map(part => typeof part === "string" ? part : (part && (part.text || part.content)) || "").join("\\n");
-  }
-  if (typeof answer !== "string" || !answer.trim()) {
-    answer = choice && typeof choice.text === "string" ? choice.text : "";
-  }
-  if (typeof answer !== "string" || !answer.trim()) {
-    const requestId = data && (data.id || data.request_id);
-    await telegramSend(env, chatId, "NVIDIA accepted the request but returned no displayable answer" + (requestId ? " (request " + String(requestId).slice(0, 40) + ")" : "") + ". Retry once, or prefix a substantial task with @team.", threadId);
-    return;
-  }
-  await telegramSend(env, chatId, answer.trim(), threadId);
+  console.error("ARENA_FASTCHAT_FINAL_FAILURE", JSON.stringify(lastFailure || { kind: "unknown" }));
+  await telegramSend(env, chatId, "Fast chat failed after one retry. Please try again shortly.", threadId);
 }
 
 async function telegramWebhook(request, env) {
