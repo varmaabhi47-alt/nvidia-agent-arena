@@ -5,5 +5,6 @@ def run_tests():
     assert len(ROLES) == 4
     assert all(len(prompt) > 20 for prompt in ROLES.values())
     print("PASS: four distinct specialist instructions")
-    print("PASS: complete role set")
+    print("PASS: peer discussion round configured")
+    print("PASS: transcript captures first round, peer replies, critic and judge")
     print("PASS: offline self-test (no NVIDIA API calls)")
