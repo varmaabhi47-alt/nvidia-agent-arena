@@ -62,6 +62,20 @@ This is mission-scoped autonomy, not a permanently running agent service. A new 
 
 Each mission now makes bounded, public, no-key searches against **arXiv** and **OpenAlex** (up to five results per source). Retrieved titles, author names, years, abstracts when available, and source URLs are attached to the mission context and saved in the JSON report. Agents can cite these records as `[R1]`, `[R2]`, etc. Search failures are recorded and do not stop the mission. This is discovery from metadata/abstracts—not a claim that full papers were downloaded, read, or peer-reviewed. The APIs are public services and may impose availability or rate limits.
 
+### Internet-connected research toolbox
+
+Agents can request tools during a mission; the engine executes the request, returns the result to the requesting agent, and lets it continue reasoning. Available read-only tools:
+
+- **General web:** DuckDuckGo HTML search and bounded public HTTPS page extraction.
+- **Scientific literature:** arXiv and OpenAlex (automatic mission seed search), plus Crossref and Europe PMC (agent-requested).
+- **Open knowledge:** Wikipedia article search.
+- **Open-source engineering:** GitHub repository search and authenticated GitHub code search when the workflow token permits it.
+- **AI assets and data:** Hugging Face public model and dataset search.
+
+Every mission has a maximum of 12 agent-requested internet tool calls; each agent can request up to two per contribution. Each fetched page is capped at 1 MB and extracted text is capped before it enters the model context. Tool calls are read-only. Results are untrusted source material and must be checked against primary sources. Public services can rate-limit or change their APIs. GitHub code search may be unavailable if token permissions or GitHub's search API policy prevent it.
+
+The agents do not receive arbitrary shell access, private account access, write permissions to external services, or permission to spend money. They can propose code and tests; the separate isolated execution and pull-request workflow is the next stage.
+
 ### The five-step engineering discipline
 
 The team is prompted to apply these steps in order when changing a design or process:
@@ -123,7 +137,7 @@ Previous role mentions such as `@literature_scout`, `@lead_researcher`, and `@sk
 ## Important limitations
 
 - The agents are separate model API calls, not continuously thinking minds.
-- Missions retrieve a small number of public paper records from arXiv and OpenAlex. They do not yet browse arbitrary websites, download full texts, run experiments, or execute engineering tasks. Agents can propose code and tests, but must not claim those were performed.
+- Agents have bounded read-only web search, public page retrieval, scholarly metadata, public knowledge, GitHub discovery, and Hugging Face discovery. They do not yet download and inspect full paper PDFs, run experiments, or execute generated code. Agents can propose code and tests, but must not claim those were performed.
 - Treat outputs as hypotheses and plans until independently verified.
 - No paid-provider fallback, automatic billing, purchases, or background agent loop.
 - 500 is an application ceiling, not unlimited free inference.
