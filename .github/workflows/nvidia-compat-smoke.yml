@@ -26,7 +26,7 @@ jobs:
       - name: Check out isolated compatibility-test branch
         uses: actions/checkout@v4
         with:
-          ref: experiment/pydantic-ai-adapter
+          ref: experiment/pydantic-ai-adapter-v2
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
