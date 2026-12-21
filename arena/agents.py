@@ -102,6 +102,30 @@ def _extract_json_object(raw):
     return None
 
 
+def normalize_tool_request(value):
+    """Normalize common JSON tool-call shapes to the Arena's strict internal schema."""
+    if not isinstance(value, dict):
+        return None
+    nested = value.get("function") if isinstance(value.get("function"), dict) else {}
+    name = value.get("name") or value.get("tool_name") or value.get("tool") or nested.get("name")
+    if isinstance(name, dict):
+        name = name.get("name")
+    name = str(name or "").strip()
+    if name not in TOOL_CATALOG:
+        return None
+    args = value.get("arguments")
+    if args is None:
+        args = value.get("input", value.get("parameters", nested.get("arguments", {})))
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(args, dict):
+        return None
+    return {"name": name, "arguments": args}
+
+
 def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_tasks=None, research_context='No external papers were retrieved for this mission.'):
     relevant = [m for m in conversation if m.get("status") in ("ok", "tool_result")]
     history = "\n\n".join(
@@ -141,6 +165,7 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         result["to"] = []
         result["tasks"] = []
         result["tool_calls"] = []
+        result["tool_call_rejections"] = 0
         result["code_patch"] = ""
         result["transfer_assessments"] = []
         result["protocol_valid"] = False
@@ -162,7 +187,9 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         tasks = parsed.get("tasks", [])
         result["tasks"] = [item for item in tasks if isinstance(item, dict)][:1]
         tool_calls = parsed.get("tool_calls", [])
-        result["tool_calls"] = [item for item in tool_calls if isinstance(item, dict)][:1]
+        normalized_tools = [normalize_tool_request(item) for item in tool_calls[:2]]
+        result["tool_calls"] = [item for item in normalized_tools if item is not None]
+        result["tool_call_rejections"] = len(tool_calls[:2]) - len(result["tool_calls"])
         code_patch = parsed.get("code_patch", "")
         result["code_patch"] = code_patch[:40000]
         assessments = parsed.get("transfer_assessments", [])
