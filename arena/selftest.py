@@ -1,7 +1,8 @@
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
 from .research import format_research_context, retrieve_abstract_passages
-from .evidence import audit_citation_evidence\nfrom .evaluation import audit_metric_claims, evaluate_report
+from .evidence import audit_citation_evidence
+from .evaluation import audit_metric_claims, evaluate_report
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
 from .client import NvidiaClient
