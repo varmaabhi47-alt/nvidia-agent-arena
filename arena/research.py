@@ -129,8 +129,8 @@ def build_research_query(task):
 
     # Prefer explicit question/goal sections when present, but also handle plain tasks.
     section_patterns = [
-        r"(?is)(?:core research question|research question|technical question)\\s*[:\\n-]+(.*?)(?=\\n\\s*(?:required investigation|required deliverables|acceptance rule|constraints|output format|priority)\\b|$)",
-        r"(?is)(?:mission objective|objective|problem statement)\\s*[:\\n-]+(.*?)(?=\\n\\s*(?:required investigation|required deliverables|acceptance rule|constraints|output format|priority)\\b|$)",
+        r"(?is)(?:core research question|research question|technical question)\s*[:\n-]+(.*?)(?=\n\s*(?:required investigation|required deliverables|acceptance rule|constraints|output format|priority)\b|$)",
+        r"(?is)(?:mission objective|objective|problem statement)\s*[:\n-]+(.*?)(?=\n\s*(?:required investigation|required deliverables|acceptance rule|constraints|output format|priority)\b|$)",
     ]
     value = raw
     for pattern in section_patterns:
@@ -141,12 +141,12 @@ def build_research_query(task):
 
     # If the prompt is a generated mission wrapper, remove its headers and boilerplate
     # rather than accidentally harvesting terms from acceptance criteria.
-    value = re.sub(r"(?im)^\\s*(?:NVIDIA Agent Arena|Research Mission|Mission|Task|User request)\\s*[:#-].*$", " ", value)
-    value = re.sub(r"(?is)\\b(?:required investigation|required deliverables|acceptance rule|acceptance criteria|output format|success criteria|constraints)\\b.*$", " ", value)
-    value = re.sub(r"(?im)^\\s*(?:[-*•]|\\d+[.)])\\s*", " ", value)
-    value = re.sub(r"https?://\\S+", " ", value)
+    value = re.sub(r"(?im)^\s*(?:NVIDIA Agent Arena|Research Mission|Mission|Task|User request)\s*[:#-].*$", " ", value)
+    value = re.sub(r"(?is)\b(?:required investigation|required deliverables|acceptance rule|acceptance criteria|output format|success criteria|constraints)\b.*$", " ", value)
+    value = re.sub(r"(?im)^\s*(?:[-*•]|\d+[.)])\s*", " ", value)
+    value = re.sub(r"https?://\S+", " ", value)
     value = re.sub(r"[^A-Za-z0-9+./# -]", " ", value)
-    value = re.sub(r"\\s+", " ", value).strip().lower()
+    value = re.sub(r"\s+", " ", value).strip().lower()
 
     stop = _QUERY_STOP | {
         "combine", "combining", "improve", "improving", "build", "building", "create",
@@ -170,7 +170,7 @@ def build_research_query(task):
         "distributed systems": "distributed-systems",
     }
     for phrase, canonical in phrase_map.items():
-        value = re.sub(r"\\b" + re.escape(phrase) + r"\\b", canonical, value)
+        value = re.sub(r"\b" + re.escape(phrase) + r"\b", canonical, value)
     tokens = []
     for token in re.findall(r"[a-z][a-z0-9-]{2,}", value):
         if token not in stop and token not in tokens:
