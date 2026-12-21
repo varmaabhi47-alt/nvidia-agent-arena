@@ -471,6 +471,25 @@ def test_mechanism_transfer_assessment_gate():
     assert not audit["passed"] and "evidence_refs_must_include_source_and_method" in audit["missing_or_incomplete"][0]["missing_fields"]
 
 
+def test_quality_gate_requires_final_source_evidence():
+    report = {
+        "research": {"papers": [{"abstract": "A sufficiently long source-backed abstract passage is available for evidence."}],
+                     "cross_field_candidates": []},
+        "conversation": [{"from": "science_intelligence", "status": "ok", "protocol_valid": True, "text": "Initial finding."}],
+        "coordination": {"directly_addressed": ["science_intelligence"]},
+        "final_summary": {"status": "ok", "text": "The paper establishes a result [R1]."},
+        "internet_tools": {"calls_used": 0, "max_calls": 12},
+        "limits": {"max_calls": 12},
+        "calls_attempted": 1,
+        "inference_metrics": {"requests_attempted": 1},
+    }
+    diagnostics = evaluate_report(report)
+    assert "citation_excerpt_verification" in diagnostics["failed_checks"]
+    report["final_summary"]["text"] = 'Evidence [R1]: "A sufficiently long source-backed abstract passage is available for evidence."'
+    diagnostics = evaluate_report(report)
+    assert "citation_excerpt_verification" not in diagnostics["failed_checks"]
+
+
 def test_quality_benchmark_fixture():
     with open("eval/quality_benchmark.jsonl", encoding="utf-8") as handle:
         cases = [json.loads(line) for line in handle if line.strip()]
@@ -510,6 +529,7 @@ def run_tests():
     test_ranked_abstract_passage_retrieval()
     test_report_quality_gates()
     test_quality_benchmark_fixture()
+    test_quality_gate_requires_final_source_evidence()
     test_gap_driven_research_planning()
     test_cross_field_transfer_triage()
     test_transfer_prior_art_screen()
