@@ -76,7 +76,7 @@ Agents can request tools during a mission; the engine executes the request, retu
 
 Every mission has a maximum of 12 agent-requested internet tool calls; each agent can request up to two per contribution. Each fetched page is capped at 1 MB and extracted text is capped before it enters the model context. Tool calls are read-only. Results are untrusted source material and must be checked against primary sources. Public services can rate-limit or change their APIs. GitHub code search may be unavailable if token permissions or GitHub's search API policy prevent it.
 
-The agents do not receive arbitrary shell access, private account access, write permissions to external services, or permission to spend money. They can propose code and tests; the separate isolated execution and pull-request workflow is the next stage.
+The agents do not receive arbitrary shell access, private account access, write permissions to external services, or permission to spend money. The engineering owners can now attach a bounded unified-diff proposal to a mission report. A separate GitHub Actions job downloads that report without NVIDIA_API_KEY or a write-capable token, validates changed paths, applies the patch only to a disposable copy, and runs the offline self-test inside a resource-limited Docker container with networking disabled. The patch is not merged or opened as a pull request; human review remains required.
 
 ### Mission quality diagnostics (zero additional inference)
 
