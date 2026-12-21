@@ -390,7 +390,10 @@ def discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k
         source_field = infer_research_field(source_paper)
         if source_field["field"] == "unknown":
             continue
-        # Filter field compatibility after ranking the full bounded follow-up set.\n        # Truncating to top_k first can let same-field papers crowd out every\n        # genuinely cross-field candidate below them.\n        ranked = rank_gap_method_candidates(gap, followup_papers, top_k=min(len(followup_papers), 20))
+        # Rank the full bounded follow-up set before field filtering.
+        # Truncating to top_k first can let same-field papers crowd out every
+        # genuinely cross-field candidate below them.
+        ranked = rank_gap_method_candidates(gap, followup_papers, top_k=min(len(followup_papers), 20))
         for item in ranked:
             paper_index = item["paper_index"] - 1
             if paper_index < 0 or paper_index >= len(followup_papers):
