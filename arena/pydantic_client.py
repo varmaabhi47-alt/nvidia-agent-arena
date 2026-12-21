@@ -58,8 +58,10 @@ class NvidiaPydanticClient:
                 "model": model,
                 "finish_reason": getattr(response, "finish_reason", None),
                 "refusal": None,
-                "prompt_tokens": getattr(usage, "request_tokens", None),
-                "completion_tokens": getattr(usage, "response_tokens", None),
+                # PydanticAI RunUsage uses input_tokens/output_tokens.
+                # Keep legacy aliases as a compatibility fallback.
+                "prompt_tokens": getattr(usage, "input_tokens", getattr(usage, "request_tokens", None)),
+                "completion_tokens": getattr(usage, "output_tokens", getattr(usage, "response_tokens", None)),
                 "retry_count": 0,
             }
         finally:
