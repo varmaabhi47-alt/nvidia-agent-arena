@@ -159,14 +159,14 @@ Telegram uses the official Bot API and the existing Cloudflare Worker as a webho
 **Free-first setup required before the bot works:**
 
 1. Create a bot with Telegram's official **@BotFather** and keep its bot token private.
-2. In Cloudflare, create a D1 database (for example `nvidia-agent-arena`), execute `worker/telegram-schema.sql`, and bind it to the existing Worker with variable name `DB`.
+2. The private Cloudflare D1 database `nvidia-agent-arena-telegram` has already been created in APAC, its schema applied, and its `DB` binding attached to the Worker.
 3. Add these Worker secrets/variables:
    - `TELEGRAM_BOT_TOKEN` — token from BotFather.
    - `TELEGRAM_WEBHOOK_SECRET` — a random secret containing only letters, numbers, underscores or hyphens.
    - `TELEGRAM_ALLOWED_USER_IDS` — your numeric Telegram user ID; comma-separated IDs only if you deliberately want to allow more users.
    - `TELEGRAM_INTERNAL_SECRET` — a separate long random secret shared with GitHub Actions.
-4. Add `TELEGRAM_INTERNAL_SECRET` as a GitHub Actions repository secret. The existing `NVIDIA_API_KEY` secret is used by the runner.
-5. Register the webhook once by calling Telegram's `setWebhook` API with URL `https://nvidia-agent-arena-chat.varmaabhi47.workers.dev/telegram/webhook` and the same `secret_token` configured above. Keep the bot token and webhook secret private.
+4. Add the exact same `TELEGRAM_INTERNAL_SECRET` as a GitHub Actions repository secret. The existing `NVIDIA_API_KEY` secret is used by the runner.
+5. In GitHub → Actions → **Arena Telegram Mission** → Run workflow, set `register_webhook` to true and run it. This calls Telegram's `setWebhook` API from the Worker, so you do not need to expose the bot token in a browser URL.
 
 The bot accepts private text messages only. A GitHub Actions schedule checks for queued work every five minutes; this can introduce a short startup delay. `/start` and `/help` explain usage. Prefix a task with `@team` to ask the full specialist group, or mention a specialist such as `@red_team`; an ordinary message starts with Mission Commander. Missions are serialized and capped at 16 NVIDIA calls, including final synthesis. No automatic paid fallback is configured.
 
