@@ -2,6 +2,18 @@ import argparse
 import sys
 from .config import load_config
 
+def choose_model(client):
+    models = list(client.client.models.list().data)
+    if not models:
+        raise RuntimeError("NVIDIA returned no models for this API key.")
+    excluded = ("embed", "rerank", "guard", "moderation", "reward", "safety")
+    candidates = [m.id for m in models if not any(term in m.id.lower() for term in excluded)]
+    if not candidates:
+        raise RuntimeError("No chat-capable model candidate was found in the NVIDIA model list.")
+    preferred = ("instruct", "llama", "qwen", "deepseek", "mixtral", "nemotron")
+    candidates.sort(key=lambda model: (not any(term in model.lower() for term in preferred), model.lower()))
+    return candidates[0]
+
 def main():
     parser = argparse.ArgumentParser(prog="nvidia-agent-arena")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -10,7 +22,8 @@ def main():
     run = commands.add_parser("run")
     run.add_argument("task")
     run.add_argument("--max-calls", type=int, default=6)
-    run.add_argument("--max-tokens", type=int, default=700)
+    run.add_argument("--max-tokens", type=int, default=500)
+    run.add_argument("--auto-model", action="store_true", help="Choose an available chat model automatically")
     args = parser.parse_args()
 
     if args.command == "selftest":
@@ -20,7 +33,7 @@ def main():
 
     cfg = load_config()
     if not cfg.api_key:
-        sys.exit("NVIDIA_API_KEY is missing. Add it to .env; never paste it into chat.")
+        sys.exit("NVIDIA_API_KEY is missing. Add it as a GitHub Actions secret or to local .env; never paste it into chat.")
     from .client import NvidiaClient
     client = NvidiaClient(cfg.api_key, cfg.base_url)
 
@@ -29,8 +42,12 @@ def main():
             print(model.id)
         return
 
-    if not all(cfg.models.values()):
-        sys.exit("Set all five AGENT_MODEL_* values in .env. Use 'models' to inspect accessible model IDs.")
+    if args.auto_model:
+        selected = choose_model(client)
+        cfg.models = {role: selected for role in ("researcher", "solver", "skeptic", "verifier", "judge")}
+        print("Automatically selected available model:", selected)
+    elif not all(cfg.models.values()):
+        sys.exit("Set all five AGENT_MODEL_* values or use --auto-model.")
     from .engine import execute
     report = execute(client, args.task, cfg.models, args.max_calls, args.max_tokens)
     final = report["stages"]["final"]
