@@ -73,10 +73,7 @@ def audit_citation_evidence(report):
 
 
 def append_verbatim_source_excerpts(final_text, papers, max_refs=8):
-    """Attach exact retrieved passages for cited refs; never invent text.
-
-    Provenance display only: a verbatim match does not establish entailment.
-    """
+    """Attach exact retrieved passages for cited refs; prefer full text, then abstract."""
     text = str(final_text or "")
     cited = list(dict.fromkeys(_CITATION.findall(text)))[:max_refs]
     sources = {f"R{i}": paper for i, paper in enumerate(papers or [], 1)}
@@ -85,21 +82,23 @@ def append_verbatim_source_excerpts(final_text, papers, max_refs=8):
         paper = sources.get(ref)
         if not paper:
             continue
-        source_text = str(paper.get("full_text") or paper.get("abstract") or "")
-        sentences = re.split(r"(?<=[.!?])\s+", source_text.strip())
-        selected = ""
-        for sentence in sentences:
-            words = re.findall(r"\b[\w'-]+\b", sentence)
-            if 8 <= len(words) <= 120:
-                selected = sentence.strip()
+        selected, level = "", "unverified"
+        for candidate_level, source_text in (
+            ("open_access_full_text", str(paper.get("full_text") or "")),
+            ("abstract_only", str(paper.get("abstract") or "")),
+        ):
+            for sentence in re.split(r"(?<=[.!?])\s+", source_text.strip()):
+                words = re.findall(r"\b[\w'-]+\b", sentence)
+                if 8 <= len(words) <= 120 and _normalize(sentence) in _normalize(source_text):
+                    selected, level = sentence.strip(), candidate_level
+                    break
+            if selected:
                 break
-        if selected and _normalize(selected) in _normalize(source_text):
-            level = "open_access_full_text" if paper.get("full_text") else "abstract_only"
+        if selected:
             additions.append(
                 f'\n\nEvidence [{ref}]: "{selected}" (verbatim {level} excerpt; not a semantic entailment verdict)'
             )
     return text + "".join(additions) if additions else text
-
 
 
 def build_shared_evidence_context(papers, max_refs=12):
@@ -107,15 +106,17 @@ def build_shared_evidence_context(papers, max_refs=12):
     sources = []
     for index, paper in enumerate(papers or [], 1):
         ref = paper.get("reference") or f"R{index}"
-        full_text = str(paper.get("full_text") or "")
-        abstract = str(paper.get("abstract") or "")
-        source_text = full_text or abstract
-        level = "open_access_full_text" if full_text else ("abstract_only" if abstract else "no_excerpt")
-        selected = ""
-        for sentence in re.split(r"(?<=[.!?])\s+", source_text.strip()):
-            words = re.findall(r"\b[\w'-]+\b", sentence)
-            if 8 <= len(words) <= 120 and _normalize(sentence) in _normalize(source_text):
-                selected = sentence.strip()
+        selected, level = "", "no_excerpt"
+        for candidate_level, source_text in (
+            ("open_access_full_text", str(paper.get("full_text") or "")),
+            ("abstract_only", str(paper.get("abstract") or "")),
+        ):
+            for sentence in re.split(r"(?<=[.!?])\s+", source_text.strip()):
+                words = re.findall(r"\b[\w'-]+\b", sentence)
+                if 8 <= len(words) <= 120 and _normalize(sentence) in _normalize(source_text):
+                    selected, level = sentence.strip(), candidate_level
+                    break
+            if selected:
                 break
         if selected:
             sources.append({
