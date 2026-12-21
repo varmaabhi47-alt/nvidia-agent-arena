@@ -11,6 +11,7 @@ import re
 import socket
 import urllib.parse
 import urllib.request
+from io import BytesIO
 import xml.etree.ElementTree as ET
 
 USER_AGENT = "NVIDIA-Agent-Arena/0.2 (read-only research)"
@@ -31,6 +32,10 @@ TOOL_CATALOG = {
     "search_zenodo": "Search public research datasets, software, and records. Args: query.",
     "search_stackoverflow": "Search public Stack Overflow questions for engineering troubleshooting. Args: query.",
     "search_scholarly_papers": "Search arXiv and OpenAlex for scholarly papers. Args: query.",
+    "fetch_pdf": "Extract text from a public PDF (up to 8 MB and 20 pages). Args: url.",
+    "fetch_github_file": "Read a file from a public GitHub repository. Args: repo='owner/name', path, optional branch='main'.",
+    "search_github_issues": "Search public GitHub issues and pull requests. Args: query, optional repo='owner/name'.",
+    "search_npm_packages": "Search public npm packages. Args: query.",
 }
 
 class _RedirectGuard(urllib.request.HTTPRedirectHandler):
@@ -283,6 +288,69 @@ def search_scholarly_papers(args):
     result = search_papers(_query(args), per_source=5)
     return result
 
+
+def fetch_pdf(args):
+    url = _text(args.get("url"), 1500)
+    _validate_public_https(url)
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/pdf"})
+    with _OPENER.open(req, timeout=TIMEOUT) as response:
+        final_url = response.geturl()
+        _validate_public_https(final_url)
+        content_type = response.headers.get("Content-Type", "").lower()
+        raw = response.read(8_000_001)
+    if len(raw) > 8_000_000:
+        raise ValueError("PDF exceeds the 8 MB limit.")
+    if not raw.startswith(b"%PDF") and "application/pdf" not in content_type:
+        raise ValueError("The URL did not return a PDF.")
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(BytesIO(raw), strict=False)
+        page_count = min(len(reader.pages), 20)
+        chunks = []
+        for page in reader.pages[:page_count]:
+            chunks.append(page.extract_text() or "")
+        extracted = _text("\n".join(chunks), 24000)
+        return {"url": final_url, "pages_read": page_count, "total_pages": len(reader.pages),
+                "text": extracted, "truncated": len(reader.pages) > page_count or len(extracted) >= 24000}
+    except ImportError as exc:
+        raise RuntimeError("PDF extraction dependency pypdf is not installed.") from exc
+
+def fetch_github_file(args):
+    repo = _text(args.get("repo"), 120)
+    path = _text(args.get("path"), 500).lstrip("/")
+    branch = _text(args.get("branch") or "main", 100)
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or not path or ".." in path.split("/"):
+        raise ValueError("Provide a public owner/repository and a safe file path.")
+    url = "https://raw.githubusercontent.com/" + repo + "/" + urllib.parse.quote(branch, safe="") + "/" + urllib.parse.quote(path, safe="/")
+    raw, final_url = _get(url, max_bytes=500_000)
+    return {"repo": repo, "path": path, "url": final_url, "content": _text(raw.decode("utf-8", "replace"), 18000)}
+
+def search_github_issues(args):
+    query = _query(args)
+    repo = _text(args.get("repo"), 120)
+    search = query + (" repo:" + repo if re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else "")
+    url = "https://api.github.com/search/issues?" + urllib.parse.urlencode({"q": search, "per_page": 5, "sort": "updated"})
+    raw, _ = _get(url, headers=_github_headers())
+    data = json.loads(raw)
+    return {"query": search, "results": [
+        {"title": _text(x.get("title"), 240), "state": x.get("state"),
+         "comments": x.get("comments"), "url": x.get("html_url"),
+         "repository": x.get("repository_url", "").replace("https://api.github.com/repos/", "")}
+        for x in data.get("items", [])
+    ]}
+
+def search_npm_packages(args):
+    query = _query(args)
+    url = "https://registry.npmjs.org/-/v1/search?" + urllib.parse.urlencode({"text": query, "size": 5})
+    raw, _ = _get(url)
+    data = json.loads(raw)
+    return {"query": query, "results": [
+        {"name": x.get("package", {}).get("name"), "version": x.get("package", {}).get("version"),
+         "description": _text(x.get("package", {}).get("description"), 260),
+         "url": x.get("package", {}).get("links", {}).get("npm")}
+        for x in data.get("objects", [])
+    ]}
+
 TOOL_FUNCTIONS = {
     "web_search": web_search, "fetch_url": fetch_url, "search_wikipedia": search_wikipedia,
     "search_crossref": search_crossref, "search_europe_pmc": search_europe_pmc,
@@ -291,6 +359,8 @@ TOOL_FUNCTIONS = {
     "search_github_repositories": search_github_repositories, "search_github_code": search_github_code,
     "search_semantic_scholar": search_semantic_scholar, "search_zenodo": search_zenodo,
     "search_stackoverflow": search_stackoverflow, "search_scholarly_papers": search_scholarly_papers,
+    "fetch_pdf": fetch_pdf, "fetch_github_file": fetch_github_file,
+    "search_github_issues": search_github_issues, "search_npm_packages": search_npm_packages,
 }
 
 def execute_tool_call(call):
