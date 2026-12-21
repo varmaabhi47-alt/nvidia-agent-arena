@@ -129,6 +129,29 @@ jobs:
               with urllib.request.urlopen(req, timeout=30) as response:
                   return json.loads(response.read().decode())
 
+          event_sequence = 0
+
+          def post_agent_event(payload):
+              import time
+              data = json.dumps(payload).encode()
+              for attempt in range(4):
+                  req = urllib.request.Request(
+                      base + "/internal/agents/event", data=data, method="POST",
+                      headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json",
+                               "User-Agent": "NVIDIA-Agent-Arena"}
+                  )
+                  try:
+                      with urllib.request.urlopen(req, timeout=30) as response:
+                          return json.loads(response.read().decode())
+                  except urllib.error.HTTPError as error:
+                      if error.code not in (429, 500, 502, 503, 504) or attempt == 3:
+                          raise
+                  except (urllib.error.URLError, TimeoutError):
+                      if attempt == 3:
+                          raise
+                  time.sleep(0.5 * (2 ** attempt))
+              raise RuntimeError("Agent event delivery exhausted retries")
+
           try:
               process = subprocess.Popen(
                   [sys.executable, "-m", "arena.cli", "run", task,
@@ -143,20 +166,16 @@ jobs:
                       continue
                   try:
                       event = json.loads(line[len("ARENA_EVENT:"):])
+                      event_sequence += 1
                       payload = {
                           "job_id": job_id,
+                          "event_id": job_id + ":" + str(event_sequence),
                           "agent": event.get("agent", "agent"),
                           "to": event.get("to") or [],
                           "status": event.get("status", "ok"),
                           "text": event.get("text", "")
                       }
-                      request = urllib.request.Request(
-                          base + "/internal/agents/event",
-                          data=json.dumps(payload).encode(), method="POST",
-                          headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
-                      )
-                      with urllib.request.urlopen(request, timeout=30) as response:
-                          delivery = json.loads(response.read().decode())
+                      delivery = post_agent_event(payload)
                       if not delivery.get("ok"):
                           print("Progress delivery was not accepted:", delivery)
                   except Exception as progress_error:
