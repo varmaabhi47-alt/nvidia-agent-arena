@@ -134,7 +134,7 @@ def build_deterministic_synthesis(task, conversation, error):
         "### Next step",
         "Use the findings above as the working record. Resolve explicit disagreements, verify cited sources and run the proposed tests before treating any conclusion as established.",
     ])
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def execute(client, task, models, max_calls=50, max_tokens=500):
@@ -355,6 +355,8 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                         "synthesis_mode": "evidence_preserving_fallback",
                         "synthesis_warning": str(second_error)[:500],
                     }
+                    calls_used += 1
+                else:
                     calls_used += 1
             else:
                 final = {
