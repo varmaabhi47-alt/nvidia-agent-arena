@@ -130,7 +130,7 @@ def normalize_tool_request(value):
 def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_tasks=None, research_context='No external papers were retrieved for this mission.'):
     relevant = [m for m in conversation if m.get("status") in ("ok", "tool_result") or (m.get("status") == "error" and m.get("protocol_valid") is False)]
     history = "\n\n".join(
-        f"[{m['from']} -> {m['to']}] ({m['status']})\n{str(m['text'])[:800]}" for m in relevant[-8:]
+        f"[{m['from']} -> {m['to']}] ({m['status']})\n{str(m['text'])[:800]}" + (("\nVALIDATION ERRORS: " + json.dumps(m.get("validation_errors", []), ensure_ascii=False)[:900]) if m.get("validation_errors") else "") for m in relevant[-8:]
     ) or "(No prior contributions. Start with independent analysis.)"
     roster = ", ".join(ROLES)
     division_map = "; ".join(f"{name}: {', '.join(members)}" for name, members in DIVISIONS.items())
