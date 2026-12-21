@@ -305,7 +305,7 @@ def rank_gap_method_candidates(gap, papers, top_k=3):
             "status": "candidate_match_requires_human_or_agent_review",
         })
     ranked.sort(key=lambda item: (-item["score"], item["paper_index"]))
-    return ranked[:max(1, min(int(top_k), 5))]
+    return ranked[:max(1, min(int(top_k), 20))]
 
 
 def search_gap_followups(gaps, per_source=2, max_gaps=3):
@@ -390,7 +390,7 @@ def discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k
         source_field = infer_research_field(source_paper)
         if source_field["field"] == "unknown":
             continue
-        ranked = rank_gap_method_candidates(gap, followup_papers, top_k=max(top_k, 1))
+        # Filter field compatibility after ranking the full bounded follow-up set.\n        # Truncating to top_k first can let same-field papers crowd out every\n        # genuinely cross-field candidate below them.\n        ranked = rank_gap_method_candidates(gap, followup_papers, top_k=min(len(followup_papers), 20))
         for item in ranked:
             paper_index = item["paper_index"] - 1
             if paper_index < 0 or paper_index >= len(followup_papers):
