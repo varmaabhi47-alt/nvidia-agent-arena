@@ -223,11 +223,13 @@ def call_budget_plan(max_calls):
         raise ValueError("max_calls must be one of 6, 10, 12, 16 or 20")
     synthesis_reserve = 0  # deterministic aggregation replaces truncation-prone coordinator calls
     recovery_reserve = max(2, max_calls // 4)
-    specialist_slots = max(1, max_calls - recovery_reserve)
+    protocol_repair_reserve = max(1, max_calls // 10)
+    specialist_slots = max(1, max_calls - recovery_reserve - protocol_repair_reserve)
     return {
         "hard_limit": max_calls,
         "specialist_initial_slots": specialist_slots,
         "specialist_recovery_reserve": recovery_reserve,
+        "protocol_repair_reserve": protocol_repair_reserve,
         "synthesis_reserve": synthesis_reserve,
         "synthesis_sections": 0,
     }
@@ -416,6 +418,8 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
         return result
 
     followup_roles = set()
+    protocol_repair_calls_used = 0
+    protocol_repair_budget = budget_plan["protocol_repair_reserve"]
 
     # Initial turns plus targeted retries may use only the non-synthesis allocation.
     # The initial roster is capped separately, leaving recovery reserve for failed roles.
@@ -479,8 +483,12 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
             result = run_agent_turn(
                 client, role, agent_task, report["conversation"],
                 models.get(role, model), agent_output_tokens, owned_tasks=owned, research_context=agent_research_context,
-                max_repair_attempts=0,
+                max_repair_attempts=(
+                    1 if protocol_repair_calls_used < protocol_repair_budget
+                    and calls_used + 2 <= max_calls else 0
+                ),
             )
+            protocol_repair_calls_used += max(0, int(result.get("transport_attempts", 1) or 1) - 1)
             status = "ok"
         except Exception as exc:
             call_error = exc
