@@ -1,0 +1,90 @@
+name: Arena Telegram Mission
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Opaque private job identifier; task content stays in Cloudflare D1"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arena-telegram-single-mission
+  cancel-in-progress: false
+
+jobs:
+  telegram-mission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r requirements.txt
+      - name: Run private Telegram mission and return the final answer
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          NVIDIA_BASE_URL: https://integrate.api.nvidia.com/v1
+          ARENA_WORKER_URL: https://nvidia-agent-arena-chat.varmaabhi47.workers.dev
+          TELEGRAM_INTERNAL_SECRET: ${{ secrets.TELEGRAM_INTERNAL_SECRET }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          python -m arena.cli selftest
+          python - <<'PY'
+          import glob, json, os, subprocess, sys, urllib.request
+          base = os.environ["ARENA_WORKER_URL"].rstrip("/")
+          secret = os.environ["TELEGRAM_INTERNAL_SECRET"]
+          job_id = os.environ["JOB_ID"]
+
+          def request(url, method="GET", payload=None):
+              data = None if payload is None else json.dumps(payload).encode()
+              req = urllib.request.Request(
+                  url, data=data, method=method,
+                  headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json"}
+              )
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  return json.loads(response.read().decode())
+
+          try:
+              job = request(base + "/internal/telegram/job?id=" + job_id)
+              task = job["task"]
+              run = subprocess.run(
+                  [sys.executable, "-m", "arena.cli", "run", task,
+                   "--auto-model", "--max-calls", "16", "--max-tokens", "500"],
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3300
+              )
+              files = sorted(glob.glob("runs/arena-*.json"), key=os.path.getmtime)
+              if run.returncode != 0 or not files:
+                  answer = "The Arena mission could not complete. Check the NVIDIA API key, model access and GitHub Actions logs."
+              else:
+                  with open(files[-1], encoding="utf-8") as handle:
+                      report = json.load(handle)
+                  summary = report.get("final_summary", {}).get("text") or report.get("final_summary", {}).get("error") or "No final synthesis was produced."
+                  papers = report.get("research", {}).get("papers", [])[:4]
+                  refs = "\\n\\nResearch leads:\\n" + "\\n".join(
+                      "[R%d] %s — %s" % (i + 1, p.get("title", "Untitled"), p.get("url", ""))
+                      for i, p in enumerate(papers)
+                  ) if papers else ""
+                  diagnostics = report.get("quality_diagnostics", {})
+                  checks = "\\n\\nProcess checks: %s/%s passed. NVIDIA calls: %s." % (
+                      diagnostics.get("passed", "?"), diagnostics.get("total", "?"),
+                      report.get("calls_attempted", "?")
+                  )
+                  answer = summary + refs + checks
+                  proposals = report.get("code_change_proposals", [])
+                  if proposals:
+                      answer += "\\n\\nA code patch was proposed but not applied automatically."
+              request(base + "/internal/telegram/reply", "POST", {"job_id": job_id, "text": answer[:3900]})
+          except Exception:
+              try:
+                  request(base + "/internal/telegram/reply", "POST", {
+                      "job_id": job_id,
+                      "text": "The Arena mission failed before a final answer could be delivered. Check the GitHub Actions run for a diagnostic."
+                  })
+              except Exception:
+                  raise
+          PY
