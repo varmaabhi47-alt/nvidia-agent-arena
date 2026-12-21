@@ -646,7 +646,10 @@ def run_tests():
     test_transfer_prior_art_screen()
     test_mechanism_transfer_assessment_gate()
     test_strict_agent_contract_and_transfer_batch()
-    test_final_summary_gets_only_verbatim_source_excerpt()\n    test_bounded_same_agent_contract_repair()\n    test_shared_evidence_registry_and_url_query_recovery()\n    test_failed_specialist_recovery_is_targeted_and_budgeted()
+    test_final_summary_gets_only_verbatim_source_excerpt()
+    test_bounded_same_agent_contract_repair()
+    test_shared_evidence_registry_and_url_query_recovery()
+    test_failed_specialist_recovery_is_targeted_and_budgeted()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
