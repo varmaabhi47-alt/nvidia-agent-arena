@@ -1,6 +1,6 @@
 from .agents import ROLES
 import inspect
-from .engine import execute
+from .engine import execute, resolve_initial_agents
 
 def run_tests():
     expected = {
@@ -18,10 +18,13 @@ def run_tests():
     assert "turn_limit" in engine_source
     assert "500" in engine_source
     assert inspect.signature(execute).parameters["max_calls"].default == 50
+    assert resolve_initial_agents("@literature_scout find relevant work") == ["literature_scout"]
+    assert resolve_initial_agents("LATEST USER MESSAGE: @red_team challenge this") == ["red_team"]
+    assert resolve_initial_agents("@team discuss this") == list(ROLES)
     assert "500" in open("arena/cli.py", encoding="utf-8").read()
     print("PASS: 13 distinct specialist research agents")
     print("PASS: agent-directed routing with shared transcript")
     print("PASS: no mandatory rounds or fixed speaking order")
     print("PASS: 50-call default and extended 100/200/500 ceilings")
-    print("PASS: no artificial per-agent turn quota")
+    print("PASS: direct mentions route to a specialist or the full team")\n    print("PASS: no artificial per-agent turn quota")
     print("PASS: offline self-test (no NVIDIA API calls)")
