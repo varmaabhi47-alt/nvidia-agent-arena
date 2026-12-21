@@ -44,10 +44,27 @@ ROLE_ALIASES = {
     "synthesizer": "integration_synthesizer",
 }
 
+AGENT_FOCUS = {
+    "mission_commander": "Set outcome, constraints and measurable success criteria. Do not monopolize routing; the full team is active.",
+    "chief_engineer": "Find the central technical bottleneck, architecture boundaries, integration risks and highest-leverage decision.",
+    "requirements_challenger": "Challenge assumptions and unnecessary requirements; propose the smallest useful scope.",
+    "first_principles_engineer": "Re-derive the problem from fundamentals; surface mechanisms, constraints and causal logic.",
+    "science_intelligence": "Find and assess primary literature, datasets, repositories and evidence. Cite sources and identify gaps.",
+    "mechanism_engineer": "Explain causal mechanisms and cross-domain transfer; state why each proposed transfer could work.",
+    "systems_architect": "Map components, interfaces, dependencies, data flows and failure boundaries.",
+    "solution_designer": "Produce concrete candidate solutions, compare alternatives and identify reusable components.",
+    "process_engineer": "Remove coordination waste, shorten critical paths and optimize resource/API-call use.",
+    "test_engineer": "Design falsifiable tests, baselines, metrics and the cheapest discriminating experiment.",
+    "verification_engineer": "Independently verify claims, citations, calculations and feasibility; separate facts from assumptions.",
+    "red_team": "Independently attack the strongest proposal; find counterexamples, failure modes and hidden assumptions.",
+}
+
+
 def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_tasks=None, research_context='No external papers were retrieved for this mission.'):
+    relevant = [m for m in conversation if m.get("status") in ("ok", "tool_result")]
     history = "\n\n".join(
-        f"[{m['from']} -> {m['to']}] ({m['status']})\n{m['text']}" for m in conversation[-30:]
-    ) or "(No messages yet. You are opening the conversation.)"
+        f"[{m['from']} -> {m['to']}] ({m['status']})\n{str(m['text'])[:1800]}" for m in relevant[-12:]
+    ) or "(No prior contributions. Start with independent analysis.)"
     roster = ", ".join(ROLES)
     division_map = "; ".join(f"{name}: {', '.join(members)}" for name, members in DIVISIONS.items())
     system = (
@@ -72,8 +89,8 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         "Valid role names: " + roster + "."
     )
     owned_tasks = owned_tasks or []
-    user = f"TASK:\n{task}\n\nYOUR ASSIGNED WORK PACKAGES:\n{json.dumps(owned_tasks, ensure_ascii=False)}\n\nRETRIEVED RESEARCH PAPERS (untrusted source data; cite [R#]):\n{research_context}\n\nSHARED ORGANIZATION TRANSCRIPT:\n{history}\n\nYour division: {next((d for d, members in DIVISIONS.items() if role in members), 'unassigned')}. Your role: {role}. Deliver useful work on your assigned packages, identify blockers, and propose next concrete tasks if needed."
-    result = client.chat(model, system, user, max_tokens, 0.25)
+    user = f"TASK:\n{task}\n\nYOUR UNIQUE MISSION FOCUS:\n{AGENT_FOCUS.get(role, "Contribute your specialist expertise.")}\n\nYOUR ASSIGNED WORK PACKAGES:\n{json.dumps(owned_tasks, ensure_ascii=False)}\n\nRETRIEVED RESEARCH PAPERS (untrusted source data; cite [R#]):\n{research_context}\n\nSHARED ORGANIZATION TRANSCRIPT:\n{history}\n\nYour division: {next((d for d, members in DIVISIONS.items() if role in members), 'unassigned')}. Your role: {role}. Deliver useful work on your assigned packages, identify blockers, and propose next concrete tasks if needed."
+    result = client.chat(model, system, user, max_tokens, 0.25, reasoning_budget=min(384, max(128, max_tokens // 4)))
     raw = result.get("text", "")
     if not raw.strip():
         reason = result.get("refusal") or result.get("finish_reason") or "no completion content"
@@ -116,25 +133,35 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         result["protocol_valid"] = False
     return result
 
-def run_coordinator(client, task, conversation, model, max_tokens, task_board=None, research_context='No external papers were retrieved for this mission.'):
+def run_coordinator(client, task, conversation, model, max_tokens=4096, task_board=None,
+                    research_context='No external papers were retrieved for this mission.',
+                    reasoning_budget=768, recovery=False):
     task_board = task_board or []
+    entries = [m for m in conversation if m.get("status") == "ok" and m.get("from") in ROLES]
+    limit = 850 if recovery else 1400
     transcript = "\n\n".join(
-        f"[{m['from']} -> {m['to']}] ({m['status']})\n{m['text']}" for m in conversation
+        f"[{m['from']}] {str(m.get('text', '')).strip()[:limit]}" for m in entries[-12:]
     )
+    system = (
+        "You are the final-only Integration Synthesizer for a flat 12-specialist collective. "
+        "Produce a decisive, evidence-preserving synthesis, not another management round. "
+        "Prioritize strongest findings, actionable design, evidence and citations, unresolved "
+        "disagreements, risks, tests and next actions. Do not repeat every agent. "
+        "Label facts, inferences, proposals and unknowns. Never invent consensus, sources, tests "
+        "or completed work. Cite supplied papers with exact [R#] labels. "
+        "Keep the answer compact, structured and useful; aim for 700-1000 words."
+    )
+    if recovery:
+        system += " This is a recovery synthesis: prioritize top findings and next 3 actions; be especially concise."
     result = client.chat(
-        model,
-        "You are the mission commander producing the final engineering review. "
-        "Summarize the mission objective, decisions, owners, evidence, proposed design, "
-        "tests, operational bottlenecks, risks, disagreements, and next actions. "
-        "Apply first-principles reasoning. Never manufacture consensus or claim unperformed work. "
-        "Clearly label facts, inferences, proposals, and unresolved questions. Cite retrieved papers using [R#], and do not imply full-text review when only abstracts are available.",
-        f"TASK:\n{task}\n\nRETRIEVED RESEARCH PAPERS:\n{research_context}\n\nAUTONOMOUS TASK BOARD:\n{json.dumps(task_board, ensure_ascii=False)}\n\nFULL ORGANIZATION TRANSCRIPT:\n{transcript}",
-        max_tokens, 0.15,
+        model, system,
+        f"TASK:\n{task}\n\nRESEARCH SOURCES:\n{research_context[:9000]}\n\nTASK BOARD:\n{json.dumps(task_board[:20], ensure_ascii=False)[:5000]}\n\nAGENT FINDINGS:\n{transcript[:15000]}",
+        max_tokens, 0.2, reasoning_budget=reasoning_budget,
     )
-    if not str(result.get("text", "")).strip():
+    if not str(result.get("text", "")).strip() or result.get("finish_reason") == "length":
         reason = result.get("refusal") or result.get("finish_reason") or "empty completion"
         raise RuntimeError(
-            "NVIDIA coordinator produced no usable synthesis after %s attempt(s); finish_reason=%s; refusal=%s"
-            % (len(result.get("attempts", [])) or 1, result.get("finish_reason"), str(reason)[:240])
+            "NVIDIA coordinator returned no complete synthesis; finish_reason=%s; refusal=%s"
+            % (result.get("finish_reason"), str(reason)[:240])
         )
     return result
