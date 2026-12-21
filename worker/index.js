@@ -140,10 +140,23 @@ async function telegramFastReply(env, chatId, userText, threadId = null) {
     await telegramSend(env, chatId, "Fast chat couldn't reach NVIDIA (" + response.status + "). " + detail, threadId);
     return;
   }
-  const data = await response.json();
-  const answer = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  let data;
+  try { data = await response.json(); } catch {
+    await telegramSend(env, chatId, "NVIDIA returned an unreadable response. Please retry, or use @team for a full mission.", threadId);
+    return;
+  }
+  const choice = data && Array.isArray(data.choices) ? data.choices[0] : null;
+  const message = choice && choice.message;
+  let answer = message && message.content;
+  if (Array.isArray(answer)) {
+    answer = answer.map(part => typeof part === "string" ? part : (part && (part.text || part.content)) || "").join("\\n");
+  }
   if (typeof answer !== "string" || !answer.trim()) {
-    await telegramSend(env, chatId, "Fast chat returned an empty response. Please try again.", threadId);
+    answer = choice && typeof choice.text === "string" ? choice.text : "";
+  }
+  if (typeof answer !== "string" || !answer.trim()) {
+    const requestId = data && (data.id || data.request_id);
+    await telegramSend(env, chatId, "NVIDIA accepted the request but returned no displayable answer" + (requestId ? " (request " + String(requestId).slice(0, 40) + ")" : "") + ". Retry once, or prefix a substantial task with @team.", threadId);
     return;
   }
   await telegramSend(env, chatId, answer.trim(), threadId);
@@ -217,8 +230,8 @@ async function telegramWebhook(request, env) {
       return json({ ok: true, unknown_topic: true });
     }
     topicSlug = topic.slug;
-    if (topicSlug === "fast_chat") {
-      try { await telegramFastReply(env, message.chat.id, text, threadId); } catch { try { await telegramSend(env, message.chat.id, "Fast chat failed. Please retry.", threadId); } catch {} }
+    if (topicSlug === "fast_chat" && !/^@team\\b/i.test(text)) {
+      try { await telegramFastReply(env, message.chat.id, text, threadId); } catch { try { await telegramSend(env, message.chat.id, "Fast chat failed. Please retry, or prefix a substantial task with @team.", threadId); } catch {} }
       return json({ ok: true, mode: "fast_chat" });
     }
     if (topicSlug !== "team") routedText = "@" + topicSlug + " " + text;
