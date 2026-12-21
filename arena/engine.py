@@ -96,6 +96,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         "limits": {"max_calls": max_calls, "max_tokens_per_call": max_tokens},
         "conversation": [],
         "task_board": [],
+        "code_change_proposals": [],
         "organization": {
             "style": "flat, division-based, outcome ownership",
             "divisions": DIVISIONS,
@@ -142,6 +143,13 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         sequence = len(report["conversation"]) + 1
         tool_requests = result.get("tool_calls", []) if status == "ok" else []
         tool_requests = tool_requests[:2] if isinstance(tool_requests, list) else []
+        code_patch = result.get("code_patch", "") if status == "ok" else ""
+        if isinstance(code_patch, str) and code_patch.strip() and not report["code_change_proposals"]:
+            report["code_change_proposals"].append({
+                "agent": role,
+                "patch": code_patch[:40000],
+                "status": "proposed_not_applied",
+            })
         for item in owned:
             if not tool_requests:
                 item["status"] = "contribution_received" if status == "ok" else "blocked"
