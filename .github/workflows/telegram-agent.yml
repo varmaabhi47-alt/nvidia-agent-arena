@@ -126,10 +126,11 @@ jobs:
               process = subprocess.Popen(
                   [sys.executable, "-m", "arena.cli", "run", task,
                    "--auto-model", "--max-calls", "16", "--max-tokens", "500"],
-                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1
+                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
               )
               for line in process.stdout:
                   if not line.startswith("ARENA_EVENT:"):
+                      print(line, end="", flush=True)
                       continue
                   try:
                       event = json.loads(line[len("ARENA_EVENT:"):])
@@ -141,7 +142,7 @@ jobs:
                       request = urllib.request.Request(
                           base + "/internal/telegram/progress",
                           data=json.dumps(payload).encode(), method="POST",
-                          headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
+                          headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
                       )
                       with urllib.request.urlopen(request, timeout=30) as response:
                           delivery = json.loads(response.read().decode())
@@ -159,7 +160,10 @@ jobs:
                   final = report.get("final_summary") or {}
                   summary = (final.get("text") or "").strip()
                   if final.get("status") != "ok" or not summary:
-                      raise RuntimeError("The mission produced no usable final synthesis; refusing to send research leads as an answer.")
+                      detail = str(final.get("error") or "Coordinator returned an empty synthesis.")[:900]
+                      answer = "The research agents ran, but the final synthesis failed: " + detail + "\\n\\nCheck the linked GitHub Actions run for full diagnostics."
+                      send({"job_id": job_id, "text": answer[:3900]})
+                      raise RuntimeError("Final synthesis failed: " + detail)
                   papers = report.get("research", {}).get("papers", [])[:4]
                   refs = "\n\nResearch leads:\n" + "\n".join(
                       "[R%d] %s — %s" % (i + 1, p.get("title", "Untitled"), p.get("url", ""))
