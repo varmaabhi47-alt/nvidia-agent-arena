@@ -235,6 +235,11 @@ def test_tool_call_shape_normalization():
         "name": "web_search", "arguments": {"query": "test query"}}
     assert normalize_tool_request({"function": {"name": "web_search", "arguments": json.dumps({"query": "test query"})}}) == {
         "name": "web_search", "arguments": {"query": "test query"}}
+    assert normalize_tool_request({"tool": "web_search", "args": {"query": "test query"}}) == {
+        "name": "web_search", "arguments": {"query": "test query"}}
+    assert normalize_tool_request({"tool_call": {"function": {
+        "name": "web_search", "arguments": {"query": "test query"}}}}) == {
+        "name": "web_search", "arguments": {"query": "test query"}}
     assert normalize_tool_request({"name": "", "arguments": {}}) is None
     assert normalize_tool_request({"name": "delete_repo", "arguments": {}}) is None
 
@@ -412,8 +417,12 @@ def test_scholarly_search_uses_bounded_provider_fallbacks():
     assert result["papers"][0]["source"] == "Crossref"
     assert "durable" in result["query_terms"]
     assert "boilerplate" not in result["query_terms"]
+    assert "recovery" in result["query_terms"]
     assert any(item["source"] == "OpenAlex" and item["status"] == "ok"
                for item in result["search_attempts"])
+    assert research._tokens("crash-recovery fencing-tokens") == [
+        "crash", "recovery", "fencing", "tokens"
+    ]
 
 
 def test_gap_driven_research_planning():
