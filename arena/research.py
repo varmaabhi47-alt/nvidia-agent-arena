@@ -72,7 +72,7 @@ def search_papers(task, per_source=5):
 
     # arXiv Atom API. Query is bounded and XML parsing is namespace-aware.
     try:
-        arxiv_query = " AND ".join("all:" + urllib.parse.quote(t) for t in terms[:6])
+        arxiv_query = " AND ".join("all:" + t for t in terms[:6])
         url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({
             "search_query": arxiv_query, "start": 0, "max_results": min(max(int(per_source), 1), 5),
             "sortBy": "relevance", "sortOrder": "descending",
