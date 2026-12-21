@@ -334,6 +334,25 @@ async function telegramWebhook(request, env) {
   return json({ ok: true, dispatched: trigger.ok, trigger_status: trigger.status || null, trigger_reason: trigger.reason || null });
 }
 
+async function deliverTelegramWithRetry(env, jobId, channel, send) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    const started = Date.now();
+    try {
+      const result = await send();
+      await env.DB.prepare("INSERT INTO telegram_delivery_attempts(attempt_id,job_id,channel,attempt_number,outcome,error,latency_ms,created_at) VALUES(?,?,?,?,'delivered',NULL,?,?)")
+        .bind(crypto.randomUUID(), jobId, channel, attempt, Date.now() - started, Date.now()).run();
+      return result;
+    } catch (error) {
+      lastError = String(error && error.message || error).slice(0, 240);
+      await env.DB.prepare("INSERT INTO telegram_delivery_attempts(attempt_id,job_id,channel,attempt_number,outcome,error,latency_ms,created_at) VALUES(?,?,?,?,'failed',?,?,?)")
+        .bind(crypto.randomUUID(), jobId, channel, attempt, lastError, Date.now() - started, Date.now()).run();
+      if (attempt < 4) await new Promise(resolve => setTimeout(resolve, 350 * (2 ** (attempt - 1))));
+    }
+  }
+  throw new Error("Telegram delivery exhausted retries: " + (lastError || "unknown"));
+}
+
 async function telegramInternal(request, env, url) {
   if (!env.TELEGRAM_INTERNAL_SECRET || !await sameSecret(request.headers.get("Authorization") || "", "Bearer " + env.TELEGRAM_INTERNAL_SECRET)) {
     return json({ error: "Unauthorized" }, 401);
@@ -377,8 +396,10 @@ async function telegramInternal(request, env, url) {
     if (!row || row.status !== "running") return json({ error: "Job not active." }, 404);
     try {
       const topic = await env.DB.prepare("SELECT thread_id FROM arena_job_topics WHERE job_id=?").bind(jobId).first();
-      await telegramSend(env, row.chat_id, "🧪 " + agent.replace(/_/g, " ").toUpperCase() + "\n\n" + message, topic && topic.thread_id);
-      return json({ ok: true });
+      await deliverTelegramWithRetry(env, jobId, "progress", () =>
+        telegramSend(env, row.chat_id, "🧪 " + agent.replace(/_/g, " ").toUpperCase() + "\n\n" + message, topic && topic.thread_id)
+      );
+      return json({ ok: true, attempts_recorded: true });
     } catch (error) {
       return json({ error: "Telegram progress delivery failed." }, 502);
     }
@@ -395,17 +416,22 @@ async function telegramInternal(request, env, url) {
       const topic = await env.DB.prepare("SELECT thread_id FROM arena_job_topics WHERE job_id=?").bind(jobId).first();
       const agentJob = await env.DB.prepare("SELECT agent_slug FROM agent_job_meta WHERE job_id=?").bind(jobId).first();
       if (agentJob && agentJob.agent_slug) {
-        await sendAgentMessage(env, agentJob.agent_slug, row.chat_id, reply);
+        await deliverTelegramWithRetry(env, jobId, "final", () =>
+          sendAgentMessage(env, agentJob.agent_slug, row.chat_id, reply)
+        );
         await env.DB.prepare("UPDATE agent_presence SET status='idle', updated_at=? WHERE agent_id IN (SELECT from_agent FROM agent_messages WHERE job_id=? UNION SELECT to_agent FROM agent_messages WHERE job_id=? AND to_agent IS NOT NULL)").bind(Date.now(), jobId, jobId).run();
         await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'idle',?)").bind(agentJob.agent_slug, Date.now()).run();
       } else {
-        await telegramSend(env, row.chat_id, reply, topic && topic.thread_id);
+        await deliverTelegramWithRetry(env, jobId, "final", () =>
+          telegramSend(env, row.chat_id, reply, topic && topic.thread_id)
+        );
       }
       await env.DB.prepare("UPDATE telegram_jobs SET status='completed', finished_at=? WHERE job_id=?").bind(Date.now(), jobId).run();
       return json({ ok: true });
-    } catch {
-      await env.DB.prepare("UPDATE telegram_jobs SET status='failed', finished_at=? WHERE job_id=?").bind(Date.now(), jobId).run();
-      return json({ error: "Telegram delivery failed." }, 502);
+    } catch (error) {
+      // Keep the job running so the GitHub runner can retry the same final reply.
+      // Delivery attempts are retained in D1 for diagnosis and manual replay.
+      return json({ error: "Telegram delivery failed after bounded retries.", detail: String(error && error.message || error).slice(0, 180), retryable: true }, 502);
     }
   }
   return json({ error: "Not found" }, 404);
