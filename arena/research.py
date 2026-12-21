@@ -411,7 +411,7 @@ def format_cross_field_context(candidates):
             f"({item['source_field']}); score={item['score']}; matched={', '.join(item['matched_terms'])}."
         )
         lines.append("  Required review: " + "; ".join(item["validation_required"]) + ".")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def format_research_context(result):
