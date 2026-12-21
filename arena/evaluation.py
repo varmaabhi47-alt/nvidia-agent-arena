@@ -5,6 +5,7 @@ LLM's reasoning is factually correct. They deliberately make no model calls.
 """
 import re
 from .evidence import audit_citation_evidence
+from .contracts import merge_assessment_contributions
 
 
 _METRIC_TERMS = re.compile(r"\b(accuracy|precision|recall|f1|latency|throughput|success rate|error rate|improvement|reduction|performance|benchmark score)\b", re.I)
@@ -32,43 +33,33 @@ _TRANSFER_REQUIRED_FIELDS = (
 
 
 def audit_transfer_assessments(report):
-    """Require complete, source-linked mechanistic tests for every transfer candidate."""
+    """Check the deterministic union of role-scoped contributions for every candidate."""
     candidates = report.get("research", {}).get("cross_field_candidates", [])
     if not candidates:
         return {"passed": True, "candidate_count": 0, "assessed_count": 0,
                 "missing_or_incomplete": [], "scope": "no transfer candidates to assess"}
-    assessments = []
-    for message in report.get("conversation", []):
-        values = message.get("transfer_assessments", [])
-        if isinstance(values, list):
-            assessments.extend(item for item in values if isinstance(item, dict))
+    completed = merge_assessment_contributions(report.get("conversation", []))
     missing = []
     for candidate in candidates:
         key = (candidate.get("gap_id"), candidate.get("method_reference"))
-        matches = [item for item in assessments
+        matches = [item for item in completed
                    if (item.get("gap_id"), item.get("method_reference")) == key]
-        complete = False
-        absent = list(_TRANSFER_REQUIRED_FIELDS)
-        for item in matches:
-            absent = []
-            for field in _TRANSFER_REQUIRED_FIELDS:
-                value = item.get(field)
-                valid = bool(value) if field not in {"assumptions", "target_domain_constraints", "evidence_refs"} else isinstance(value, list) and bool(value)
-                if not valid:
-                    absent.append(field)
-            refs = set(item.get("evidence_refs", [])) if isinstance(item.get("evidence_refs"), list) else set()
-            required_refs = {candidate.get("source_reference"), candidate.get("method_reference")} - {None, ""}
-            if not required_refs.issubset(refs):
-                absent.append("evidence_refs_must_include_source_and_method")
-            if not absent:
-                complete = True
-                break
-        if not complete:
+        if not matches:
             missing.append({"gap_id": key[0], "method_reference": key[1],
-                            "missing_fields": absent if matches else ["structured_assessment_missing"]})
+                            "missing_fields": ["structured_assessment_missing"]})
+            continue
+        item = matches[0]
+        absent = list(item.get("missing_fields", []))
+        refs = set(item.get("evidence_refs", [])) if isinstance(item.get("evidence_refs"), list) else set()
+        required_refs = {candidate.get("source_reference"), candidate.get("method_reference")} - {None, ""}
+        if not required_refs.issubset(refs):
+            absent.append("evidence_refs_must_include_source_and_method")
+        if absent:
+            missing.append({"gap_id": key[0], "method_reference": key[1],
+                            "missing_fields": sorted(set(absent))})
     return {"passed": not missing, "candidate_count": len(candidates),
             "assessed_count": len(candidates) - len(missing), "missing_or_incomplete": missing,
-            "scope": "structural mathematical derivation completeness; equations are not machine-proved and require independent scientific review"}
+            "scope": "role-scoped contributions merged deterministically; equations are not machine-proved and require independent scientific review"}
 
 
 def audit_synthesis_claims(report):
