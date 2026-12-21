@@ -1,7 +1,7 @@
 import json
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
-from .research import (format_research_context, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context)
+from .research import (format_research_context, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context)
 from .evidence import audit_citation_evidence
 from .evaluation import audit_metric_claims, evaluate_report
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
@@ -104,6 +104,38 @@ def test_gap_driven_research_planning():
     assert extract_research_gaps([{"abstract": "This paper presents a useful approach for document retrieval."}]) == []
 
 
+
+def test_cross_field_transfer_triage():
+    source = [{
+        "title": "Clinical cancer diagnosis from patient records",
+        "abstract": "Clinical cancer diagnosis uses patient records. However, robust tumor detection remains challenging because clinical datasets are small."
+    }]
+    gaps = extract_research_gaps(source)
+    assert gaps and infer_research_field(source[0])["field"] == "biomedical"
+    followups = [
+        {
+            "reference": "R2",
+            "title": "Robot control and sensor fusion for autonomous systems",
+            "abstract": "Robot control and sensor fusion offer robust models for small clinical datasets."
+        },
+        {
+            "reference": "R3",
+            "title": "Clinical methods for robust tumor detection",
+            "abstract": "Clinical tumor detection methods improve diagnosis on small patient datasets."
+        },
+    ]
+    candidates = discover_cross_field_candidates(gaps, source, followups)
+    assert candidates
+    assert candidates[0]["source_field"] == "biomedical"
+    assert candidates[0]["method_field"] == "engineering_robotics"
+    assert candidates[0]["status"] == "hypothesis_to_investigate"
+    assert candidates[0]["validation_required"]
+    assert all(item["method_field"] != item["source_field"] for item in candidates)
+    context = format_cross_field_context(candidates)
+    assert "not discoveries" in context and "mechanism" in context
+    assert discover_cross_field_candidates(gaps, source, [followups[1]]) == []
+
+
 def test_quality_benchmark_fixture():
     with open("eval/quality_benchmark.jsonl", encoding="utf-8") as handle:
         cases = [json.loads(line) for line in handle if line.strip()]
@@ -135,6 +167,7 @@ def run_tests():
     test_report_quality_gates()
     test_quality_benchmark_fixture()
     test_gap_driven_research_planning()
+    test_cross_field_transfer_triage()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
