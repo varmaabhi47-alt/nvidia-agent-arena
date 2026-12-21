@@ -6,7 +6,7 @@ from collections import deque
 from datetime import datetime, timezone
 
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
-from .research import (search_papers, fetch_open_access_full_text, expand_openalex_citation_graph, search_transfer_prior_art, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, deduplicate_papers)
+from .research import (build_research_query, search_papers, fetch_open_access_full_text, expand_openalex_citation_graph, search_transfer_prior_art, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, deduplicate_papers)
 from .internet import execute_tool_call, TOOL_CATALOG
 from .evaluation import evaluate_report, enforce_evidence_first_summary
 from .evidence import append_verbatim_source_excerpts, build_shared_evidence_context
@@ -285,7 +285,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
         } for item in ranked]
         gap_links.append({"gap_id": gap["gap_id"], "candidate_papers": candidates})
     research_result["gap_method_links"] = gap_links
-    cross_field_candidates = discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k=5)
+    cross_field_candidates = discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k=3)
     research_result["cross_field_candidates"] = cross_field_candidates
     targeted_prior_art = search_transfer_prior_art(cross_field_candidates, gaps, max_candidates=3, per_source=3)
     papers_before_prior_art = len(merged_papers)
@@ -311,7 +311,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
     ])
     prior_art_audit = audit_transfer_prior_art(cross_field_candidates, gaps, merged_papers)
     research_result["transfer_prior_art_audit"] = prior_art_audit
-    retrieval_query = task + " " + " ".join(gap.get("statement", "") for gap in gaps)
+    retrieval_query = build_research_query(task) + " " + " ".join(gap.get("statement", "") for gap in gaps)
     research_result["retrieved_passages"] = retrieve_abstract_passages(retrieval_query, merged_papers)
     research_context = (format_research_context(research_result) + "\n\n" + format_gap_research_context(gaps, gap_links) + "\n\n" + format_cross_field_context(cross_field_candidates) + "\n\n" + format_transfer_prior_art_context(prior_art_audit))
     shared_evidence_context, shared_evidence_registry = build_shared_evidence_context(merged_papers, max_refs=12)
@@ -438,9 +438,37 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
         try:
             # A bounded completion floor reduces incomplete JSON at the old 500-token default.
             agent_output_tokens = min(1200, max(700, max_tokens))
+            agent_task = task
+            agent_research_context = research_context
+            if role == "mechanism_engineer" and task_id == "transfer-assessment-recovery":
+                candidates = report.get("research", {}).get("cross_field_candidates", [])[:3]
+                gaps_for_assessment = report.get("research", {}).get("research_gaps", [])
+                papers_by_ref = {
+                    paper.get("reference"): paper for paper in report.get("research", {}).get("papers", [])
+                }
+                refs = set()
+                for candidate in candidates:
+                    refs.add(candidate.get("source_reference"))
+                    refs.add(candidate.get("method_reference"))
+                focused = {
+                    "candidate_transfers": candidates,
+                    "source_gaps": gaps_for_assessment,
+                    "relevant_sources": [
+                        {key: paper.get(key) for key in ("reference", "title", "abstract", "full_text", "full_text_status", "url")}
+                        for ref in sorted(refs) if (paper := papers_by_ref.get(ref))
+                    ],
+                    "shared_verified_excerpts": report.get("shared_evidence_registry", []),
+                }
+                agent_task += (
+                    "\\n\\nMANDATORY TARGETED RECOVERY: Return one complete structured transfer_assessment "
+                    "for EACH candidate pair. Do not merely describe a plan. If evidence is insufficient, "
+                    "complete every field with explicit unknown/insufficient-evidence statements; never invent equations "
+                    "or support. Candidate data: " + json.dumps(focused, ensure_ascii=False)[:6500]
+                )
+                agent_research_context = "Assess only the candidate pairs and source excerpts embedded in the mandatory recovery task."
             result = run_agent_turn(
-                client, role, task, report["conversation"],
-                models.get(role, model), agent_output_tokens, owned_tasks=owned, research_context=research_context,
+                client, role, agent_task, report["conversation"],
+                models.get(role, model), agent_output_tokens, owned_tasks=owned, research_context=agent_research_context,
                 max_repair_attempts=0,
             )
             status = "ok"
