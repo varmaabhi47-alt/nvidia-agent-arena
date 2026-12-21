@@ -133,7 +133,7 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         result["protocol_valid"] = False
     return result
 
-def run_coordinator(client, task, conversation, model, max_tokens=4096, task_board=None,
+def run_coordinator(client, task, conversation, model, max_tokens=500, task_board=None,
                     research_context='No external papers were retrieved for this mission.',
                     reasoning_budget=768, recovery=False):
     task_board = task_board or []
