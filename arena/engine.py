@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
 from .research import search_papers, format_research_context
+from .internet import execute_tool_call, TOOL_CATALOG
 
 
 def resolve_initial_agents(task):
@@ -88,6 +89,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     report = {
         "task": task,
         "research": research_result,
+        "internet_tools": {"available": list(TOOL_CATALOG), "calls_used": 0, "max_calls": 12, "results": []},
         "started_at": datetime.now(timezone.utc).isoformat(),
         "models": models,
         "limits": {"max_calls": max_calls, "max_tokens_per_call": max_tokens},
@@ -137,10 +139,13 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
 
         calls_used += 1
         sequence = len(report["conversation"]) + 1
+        tool_requests = result.get("tool_calls", []) if status == "ok" else []
+        tool_requests = tool_requests[:2] if isinstance(tool_requests, list) else []
         for item in owned:
-            item["status"] = "contribution_received" if status == "ok" else "blocked"
-            item["response_sequence"] = sequence
-            item["verification_required"] = True
+            if not tool_requests:
+                item["status"] = "contribution_received" if status == "ok" else "blocked"
+                item["response_sequence"] = sequence
+                item["verification_required"] = True
 
         recipients = expand_recipients(result.get("to", []), role)
         report["conversation"].append({
@@ -154,7 +159,34 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             "latency_seconds": result.get("latency_seconds"),
             "model": result.get("model", models.get(role, model)),
             "worked_task_ids": [item["id"] for item in owned],
+            "requested_tools": [str(x.get("name", "unknown")) for x in tool_requests if isinstance(x, dict)],
         })
+
+        for requested in tool_requests:
+            if report["internet_tools"]["calls_used"] >= report["internet_tools"]["max_calls"]:
+                tool_name = str(requested.get("name", "unknown")) if isinstance(requested, dict) else "invalid"
+                tool_result = {"error": "Mission internet-tool call budget exhausted."}
+            else:
+                tool_name = str(requested.get("name", "unknown")) if isinstance(requested, dict) else "invalid"
+                try:
+                    tool_result = execute_tool_call(requested)
+                except Exception as exc:
+                    tool_result = {"error": f"{type(exc).__name__}: {str(exc)[:300]}"}
+                report["internet_tools"]["calls_used"] += 1
+            tool_entry = {"agent": role, "tool": tool_name, "result": tool_result}
+            report["internet_tools"]["results"].append(tool_entry)
+            report["conversation"].append({
+                "sequence": len(report["conversation"]) + 1,
+                "from": "internet_tool:" + tool_name,
+                "to": [role],
+                "status": "tool_result",
+                "text": json.dumps(tool_result, ensure_ascii=False)[:12000],
+                "protocol_valid": True,
+            })
+
+        if tool_requests and role not in queued:
+            pending.append((role, task_id))
+            queued.add(role)
 
         proposals = normalize_task_proposals(result.get("tasks", []), role, report["task_board"])
         for proposal in proposals:
@@ -183,6 +215,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     report["coordination"]["turns_by_agent"] = turns_by_agent
     report["coordination"]["stop_reason"] = "no queued work remains" if not pending else "call budget reached"
     report["coordination"]["autonomous_tasks_created"] = len(report["task_board"])
+    report["coordination"]["internet_tool_calls"] = report["internet_tools"]["calls_used"]
     report["coordination"]["tasks_requiring_verification"] = sum(
         1 for item in report["task_board"] if item["verification_required"]
     )
