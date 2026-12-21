@@ -123,13 +123,35 @@ jobs:
                   return json.loads(response.read().decode())
 
           try:
-              run = subprocess.run(
+              process = subprocess.Popen(
                   [sys.executable, "-m", "arena.cli", "run", task,
                    "--auto-model", "--max-calls", "16", "--max-tokens", "500"],
-                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3300
+                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1
               )
+              for line in process.stdout:
+                  if not line.startswith("ARENA_EVENT:"):
+                      continue
+                  try:
+                      event = json.loads(line[len("ARENA_EVENT:"):])
+                      payload = {
+                          "job_id": job_id,
+                          "agent": event.get("agent", "agent"),
+                          "text": event.get("text", "")
+                      }
+                      request = urllib.request.Request(
+                          base + "/internal/telegram/progress",
+                          data=json.dumps(payload).encode(), method="POST",
+                          headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
+                      )
+                      with urllib.request.urlopen(request, timeout=30) as response:
+                          delivery = json.loads(response.read().decode())
+                      if not delivery.get("ok"):
+                          print("Progress delivery was not accepted:", delivery)
+                  except Exception as progress_error:
+                      print("Progress delivery warning:", type(progress_error).__name__)
+              return_code = process.wait(timeout=3300)
               files = sorted(glob.glob("runs/arena-*.json"), key=os.path.getmtime)
-              if run.returncode != 0 or not files:
+              if return_code != 0 or not files:
                   answer = "The Arena mission could not complete. Check the NVIDIA API key, model access and GitHub Actions logs."
               else:
                   with open(files[-1], encoding="utf-8") as handle:
