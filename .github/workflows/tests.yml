@@ -70,6 +70,33 @@ jobs:
               ("m2", "job", "job:1", "mission_commander", "agent_contribution", "duplicate", 2),
           )
           assert duplicate.rowcount == 0, "duplicate event IDs must be ignored"
+          # Lease fencing: a reclaimed job receives a new token and the old owner cannot complete it.
+          db.execute("INSERT INTO telegram_jobs(job_id,chat_id,user_id,task,status,created_at) VALUES(?,?,?,?,?,?)",
+                     ("job-lease-test", "1", "u", "resume", "queued", 1))
+          first = db.execute(
+              "UPDATE telegram_jobs SET status='running',lease_token=?,lease_expires_at=?,attempt_count=attempt_count+1 "
+              "WHERE job_id=? AND (status='queued' OR (status='running' AND lease_expires_at<=?)) RETURNING lease_token,attempt_count",
+              ("token-one", 1000, "job-lease-test", 10),
+          ).fetchone()
+          assert first == ("token-one", 1)
+          stale_ack = db.execute(
+              "UPDATE telegram_jobs SET status='completed' WHERE job_id=? AND status='running' AND lease_token=?",
+              ("job-lease-test", "wrong-token"),
+          )
+          assert stale_ack.rowcount == 0, "stale workers must not complete a reclaimed job"
+          db.execute("UPDATE telegram_jobs SET lease_expires_at=10 WHERE job_id='job-lease-test'")
+          second = db.execute(
+              "UPDATE telegram_jobs SET lease_token=?,lease_expires_at=?,attempt_count=attempt_count+1 "
+              "WHERE job_id=? AND status='running' AND lease_expires_at<=? RETURNING lease_token,attempt_count",
+              ("token-two", 2000, "job-lease-test", 20),
+          ).fetchone()
+          assert second == ("token-two", 2)
+          stale_ack = db.execute(
+              "UPDATE telegram_jobs SET status='completed' WHERE job_id=? AND status='running' AND lease_token=?",
+              ("job-lease-test", "token-one"),
+          )
+          assert stale_ack.rowcount == 0, "the previous lease token must be fenced"
+          print("D1 lease expiry, reclamation and stale-worker fencing: OK")
           print("agent mesh schema and forward migration SQL: OK")
 
           PY
