@@ -24,6 +24,53 @@ def audit_metric_claims(report):
     return {"passed": not flagged, "flagged_claims": flagged, "scope": "heuristic review; not semantic fact verification"}
 
 
+
+_TRANSFER_REQUIRED_FIELDS = (
+    "mechanism", "assumptions", "target_domain_constraints", "predicted_effect",
+    "falsification_test", "failure_criteria", "prior_art_status", "evidence_refs", "confidence",
+)
+
+
+def audit_transfer_assessments(report):
+    """Require complete, source-linked mechanistic tests for every transfer candidate."""
+    candidates = report.get("research", {}).get("cross_field_candidates", [])
+    if not candidates:
+        return {"passed": True, "candidate_count": 0, "assessed_count": 0,
+                "missing_or_incomplete": [], "scope": "no transfer candidates to assess"}
+    assessments = []
+    for message in report.get("conversation", []):
+        values = message.get("transfer_assessments", [])
+        if isinstance(values, list):
+            assessments.extend(item for item in values if isinstance(item, dict))
+    missing = []
+    for candidate in candidates:
+        key = (candidate.get("gap_id"), candidate.get("method_reference"))
+        matches = [item for item in assessments
+                   if (item.get("gap_id"), item.get("method_reference")) == key]
+        complete = False
+        absent = list(_TRANSFER_REQUIRED_FIELDS)
+        for item in matches:
+            absent = []
+            for field in _TRANSFER_REQUIRED_FIELDS:
+                value = item.get(field)
+                valid = bool(value) if field not in {"assumptions", "target_domain_constraints", "evidence_refs"} else isinstance(value, list) and bool(value)
+                if not valid:
+                    absent.append(field)
+            refs = set(item.get("evidence_refs", [])) if isinstance(item.get("evidence_refs"), list) else set()
+            required_refs = {candidate.get("source_reference"), candidate.get("method_reference")} - {None, ""}
+            if not required_refs.issubset(refs):
+                absent.append("evidence_refs_must_include_source_and_method")
+            if not absent:
+                complete = True
+                break
+        if not complete:
+            missing.append({"gap_id": key[0], "method_reference": key[1],
+                            "missing_fields": absent if matches else ["structured_assessment_missing"]})
+    return {"passed": not missing, "candidate_count": len(candidates),
+            "assessed_count": len(candidates) - len(missing), "missing_or_incomplete": missing,
+            "scope": "structural completeness and reference-presence check; not semantic mechanism verification"}
+
+
 def evaluate_report(report):
     conversation = report.get("conversation", [])
     agent_messages = [
@@ -118,6 +165,8 @@ def evaluate_report(report):
     }
     metric_audit = audit_metric_claims(report)
     checks["unverified_metric_claims"] = metric_audit
+    transfer_audit = audit_transfer_assessments(report)
+    checks["mechanism_transfer_completeness"] = {"passed": transfer_audit["passed"], "candidate_count": transfer_audit["candidate_count"], "assessed_count": transfer_audit["assessed_count"], "missing_or_incomplete": transfer_audit["missing_or_incomplete"]}
     evidence_audit = audit_citation_evidence(report)
     checks["citation_excerpt_verification"] = {
         "passed": evidence_audit["passed"],
@@ -133,6 +182,7 @@ def evaluate_report(report):
         "checks": checks,
         "citation_evidence_audit": evidence_audit,
         "metric_claim_audit": metric_audit,
+        "mechanism_transfer_audit": transfer_audit,
         "passed_checks": len(checks) - len(failed),
         "total_checks": len(checks),
         "failed_checks": failed,
