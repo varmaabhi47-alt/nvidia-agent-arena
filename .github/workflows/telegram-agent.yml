@@ -117,7 +117,7 @@ jobs:
               data = json.dumps(payload).encode()
               req = urllib.request.Request(
                   base + "/internal/telegram/reply", data=data, method="POST",
-                  headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json"}
+                  headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
               )
               with urllib.request.urlopen(req, timeout=30) as response:
                   return json.loads(response.read().decode())
