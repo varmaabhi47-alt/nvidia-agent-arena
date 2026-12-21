@@ -282,13 +282,23 @@ def search_papers(task, per_source=5):
                 records = normalize(payload)
                 attempts.append({"source": name, "query": variant, "result_count": len(records), "status": "ok"})
                 provider_records.extend(records)
-                # Try a shorter query only when this provider returned no records.
-                if records:
+                query_words = {word for term in terms for word in _tokens(term)}
+                relevant_records = [
+                    item for item in records
+                    if len(query_words & set(_tokens(
+                        str(item.get("title", "")) + " " + str(item.get("abstract", ""))
+                    ))) >= 2
+                ]
+                # A successful HTTP response with irrelevant hits still gets one focused fallback.
+                if relevant_records:
                     break
             except Exception as exc:
                 record_error(name, variant, exc)
                 attempts.append({"source": name, "query": variant, "status": "error",
                                  "error": type(exc).__name__ + ": " + _clean(exc, 120)})
+                # A different query cannot cure throttling or transport failure; stop
+                # retrying this provider and fall through to the next independent index.
+                break
         papers.extend(provider_records)
 
     # arXiv supports fielded Atom queries. Use phrase-preserving terms, then a short OR fallback.
