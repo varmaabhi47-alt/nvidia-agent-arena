@@ -34,16 +34,34 @@ jobs:
           TELEGRAM_INTERNAL_SECRET: ${{ secrets.TELEGRAM_INTERNAL_SECRET }}
         run: |
           python - <<'PY'
-          import json, os, urllib.request
+          import json, os, urllib.error, urllib.request
+          url = os.environ["ARENA_WORKER_URL"].rstrip("/") + "/internal/telegram/register"
           req = urllib.request.Request(
-              os.environ["ARENA_WORKER_URL"].rstrip("/") + "/internal/telegram/register",
+              url,
               data=b"{}", method="POST",
               headers={"Authorization": "Bearer " + os.environ["TELEGRAM_INTERNAL_SECRET"], "Content-Type": "application/json"}
           )
-          with urllib.request.urlopen(req, timeout=30) as response:
-              result = json.loads(response.read().decode())
-          if not result.get("ok"):
-              raise SystemExit("Telegram webhook registration failed.")
+          try:
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  status = response.status
+                  body = response.read(4096).decode("utf-8", "replace")
+                  headers = response.headers
+          except urllib.error.HTTPError as error:
+              status = error.code
+              body = error.read(4096).decode("utf-8", "replace")
+              headers = error.headers
+          except Exception as error:
+              raise SystemExit("Webhook request could not reach the Worker: " + type(error).__name__)
+          print("Worker response status:", status)
+          print("Cloudflare ray:", headers.get("cf-ray", "not supplied"))
+          print("Server:", headers.get("server", "not supplied"))
+          print("Response body:", body[:3000])
+          try:
+              result = json.loads(body)
+          except Exception:
+              raise SystemExit("Worker returned a non-JSON response; inspect the status and response body above.")
+          if status < 200 or status >= 300 or not result.get("ok"):
+              raise SystemExit("Telegram webhook registration failed; diagnostic response shown above.")
           PY
       - name: Claim one private queued mission
         id: claim
