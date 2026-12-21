@@ -437,7 +437,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
         call_error = None
         try:
             # A bounded completion floor reduces incomplete JSON at the old 500-token default.
-            agent_output_tokens = min(1200, max(700, max_tokens))
+            agent_output_tokens = min(1200, max(128, max_tokens))
             agent_task = task
             agent_research_context = research_context
             if role == "mechanism_engineer" and task_id == "transfer-assessment-recovery":
