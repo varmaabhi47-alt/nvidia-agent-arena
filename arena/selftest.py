@@ -114,7 +114,7 @@ def test_full_text_evidence_audit_and_oa_pdf_fetch():
     from . import research
     class FakePage:
         def extract_text(self):
-            return "The full paper reports a reproducible validation method across independent datasets."
+            return ("The full paper reports a reproducible validation method across independent datasets. " * 4).strip()
     class FakeReader:
         def __init__(self, stream, strict=False):
             self.pages = [FakePage()]
