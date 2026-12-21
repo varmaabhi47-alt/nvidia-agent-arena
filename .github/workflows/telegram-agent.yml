@@ -137,10 +137,11 @@ jobs:
                       payload = {
                           "job_id": job_id,
                           "agent": event.get("agent", "agent"),
-                          "text": ("↳ To: " + ", ".join(event.get("to") or ["open team discussion"]) + "\n\n" + event.get("text", "")).strip()
+                          "to": event.get("to") or [],
+                      "text": event.get("text", "")
                       }
                       request = urllib.request.Request(
-                          base + "/internal/telegram/progress",
+                          base + "/internal/agents/event",
                           data=json.dumps(payload).encode(), method="POST",
                           headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
                       )
