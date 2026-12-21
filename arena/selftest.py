@@ -325,13 +325,7 @@ def test_engine_repairs_malformed_agent_without_losing_successes():
     try:
         with tempfile.TemporaryDirectory() as temp_dir:
             os.chdir(temp_dir)
-            with patch.object(engine, "search_papers", return_value={"papers": [], "errors": []}), \
-                 patch.object(engine, "extract_research_gaps", return_value=[]), \
-                 patch.object(engine, "search_gap_followups", return_value={"papers": [], "searches": [], "errors": []}), \
-                 patch.object(engine, "discover_cross_field_candidates", return_value=[]), \
-                 patch.object(engine, "audit_transfer_prior_art", return_value=[]), \
-                 patch.object(engine, "retrieve_abstract_passages", return_value=[]), \
-                 patch.object(engine, "execute_tool_call", return_value={"papers": [], "errors": ["offline fixture"]}):
+            with patch.object(engine, "search_papers", return_value={"papers": [], "errors": []}), patch.object(engine, "extract_research_gaps", return_value=[]), patch.object(engine, "search_gap_followups", return_value={"papers": [], "searches": [], "errors": []}), patch.object(engine, "discover_cross_field_candidates", return_value=[]), patch.object(engine, "audit_transfer_prior_art", return_value=[]), patch.object(engine, "retrieve_abstract_passages", return_value=[]), patch.object(engine, "execute_tool_call", return_value={"papers": [], "errors": ["offline fixture"]}):
                 transport = FakeTransport()
                 report = engine.execute(transport, "Run malformed-agent recovery regression", models,
                                         max_calls=6, max_tokens=700)
