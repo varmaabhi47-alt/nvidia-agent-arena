@@ -137,7 +137,7 @@ def build_deterministic_synthesis(task, conversation, error):
     return "\n".join(lines)
 
 
-def execute(client, task, models, max_calls=50, max_tokens=500):
+def execute(client, task, models, max_calls=16, max_tokens=700):
     if max_calls not in (6, 10, 12, 16, 50, 100, 200, 500):
         raise ValueError("max_calls must be one of 6, 10, 12, 16, 50, 100, 200 or 500")
     started = time.perf_counter()
