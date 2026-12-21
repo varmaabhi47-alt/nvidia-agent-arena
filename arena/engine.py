@@ -8,17 +8,17 @@ from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordina
 
 def resolve_initial_agents(task):
     latest = task.rsplit("LATEST USER MESSAGE:", 1)[-1] if "LATEST USER MESSAGE:" in task else task
-    if re.search(r"@team\\b", latest, re.I):
+    if re.search(r"@team\b", latest, re.I):
         return list(ROLES)
     selected = []
     for name in ROLES:
-        if re.search(r"@" + re.escape(name) + r"\\b", latest, re.I):
+        if re.search(r"@" + re.escape(name) + r"\b", latest, re.I):
             selected.append(name)
     for division in DIVISIONS:
-        if re.search(r"@" + re.escape(division) + r"\\b", latest, re.I):
+        if re.search(r"@" + re.escape(division) + r"\b", latest, re.I):
             selected.extend(DIVISIONS[division])
     for alias, canonical in ROLE_ALIASES.items():
-        if re.search(r"@" + re.escape(alias) + r"\\b", latest, re.I):
+        if re.search(r"@" + re.escape(alias) + r"\b", latest, re.I):
             selected.append(canonical)
     return list(dict.fromkeys(selected)) or ["mission_commander"]
 
