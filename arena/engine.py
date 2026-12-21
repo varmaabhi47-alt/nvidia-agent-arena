@@ -171,7 +171,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     research_result["gap_method_links"] = gap_links
     retrieval_query = task + " " + " ".join(gap.get("statement", "") for gap in gaps)
     research_result["retrieved_passages"] = retrieve_abstract_passages(retrieval_query, merged_papers)
-    research_context = format_research_context(research_result) + "\\n\\n" + format_gap_research_context(gaps, gap_links)
+    research_context = format_research_context(research_result) + "\n\n" + format_gap_research_context(gaps, gap_links)
     report = {
         "task": task,
         "research": research_result,
