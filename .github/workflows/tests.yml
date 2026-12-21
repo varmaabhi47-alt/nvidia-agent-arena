@@ -2,7 +2,7 @@ name: NVIDIA Agent Arena
 
 on:
   push:
-    branches: [main, experiment/pydantic-ai-adapter]
+    branches: [main, experiment/pydantic-ai-adapter-v2]
   pull_request:
     branches: [main]
   workflow_dispatch:
