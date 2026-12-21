@@ -17,7 +17,7 @@ def audit_metric_claims(report):
     final = report.get("final_summary", {})
     content = str(final.get("text", "")) if isinstance(final, dict) else ""
     flagged = []
-    for sentence in re.split(r"(?<=[.!?])\s+|\\n+", content):
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", content):
         if _METRIC_TERMS.search(sentence) and _NUMBER.search(sentence):
             if not _QUALIFIERS.search(sentence):
                 flagged.append(sentence.strip()[:300])
@@ -131,7 +131,8 @@ def evaluate_report(report):
         "type": "deterministic_process_diagnostics",
         "not_a_semantic_accuracy_score": True,
         "checks": checks,
-        "citation_evidence_audit": evidence_audit,\n        "metric_claim_audit": metric_audit,
+        "citation_evidence_audit": evidence_audit,
+        "metric_claim_audit": metric_audit,
         "passed_checks": len(checks) - len(failed),
         "total_checks": len(checks),
         "failed_checks": failed,
