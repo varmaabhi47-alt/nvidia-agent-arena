@@ -16,7 +16,7 @@ FINAL_ONLY_ROLES = {"integration_synthesizer"}
 
 
 def is_implementation_task(task):
-    return bool(re.search(r"\\b(implement|implementation|code change|bug fix|fix this|modify the code|write code|refactor|patch)\\b", task, re.I))
+    return bool(re.search(r"\b(implement|implementation|code change|bug fix|fix this|modify the code|write code|refactor|patch)\b", task, re.I))
 
 
 def required_specialists(task):
@@ -134,14 +134,14 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     report["coordination"]["directly_addressed"] = [role for role, _ in pending]
     turns_by_agent = {role: 0 for role in ROLES}
     calls_used = 0
-    visited = set()
+    followup_roles = set()
 
     while pending and calls_used < max_calls - 1:
         role, task_id = pending.popleft()
         queued.discard(role)
-        if role in visited or role in FINAL_ONLY_ROLES:
+        if role in FINAL_ONLY_ROLES or (turns_by_agent[role] >= 1 and role not in followup_roles):
             continue
-        visited.add(role)
+        followup_roles.discard(role)
         turns_by_agent[role] += 1
 
         owned = [
@@ -215,9 +215,10 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                 "protocol_valid": True,
             })
 
-        if tool_requests and role not in queued:
+        if tool_requests and role not in queued and turns_by_agent[role] == 1:
             pending.append((role, task_id))
             queued.add(role)
+            followup_roles.add(role)
 
         proposals = normalize_task_proposals(result.get("tasks", []), role, report["task_board"])
         for proposal in proposals:
@@ -241,12 +242,12 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         # and adversarial review. This deterministic reserve prevents leadership-only loops.
         if role == "mission_commander":
             for specialist in required_specialists(task):
-                if specialist not in visited and specialist not in queued:
+                if turns_by_agent[specialist] == 0 and specialist not in queued:
                     pending.append((specialist, None))
                     queued.add(specialist)
 
         for recipient in recipients:
-            if recipient not in visited and recipient not in queued:
+            if turns_by_agent[recipient] == 0 and recipient not in queued:
                 pending.append((recipient, None))
                 queued.add(recipient)
 
