@@ -376,7 +376,7 @@ async function telegramInternal(request, env, url) {
     if (!row || row.status !== "running") return json({ error: "Job not active." }, 404);
     try {
       const topic = await env.DB.prepare("SELECT thread_id FROM arena_job_topics WHERE job_id=?").bind(jobId).first();
-      await telegramSend(env, row.chat_id, "🧪 " + agent.replace(/_/g, " ").toUpperCase() + "\\n\\n" + message, topic && topic.thread_id);
+      await telegramSend(env, row.chat_id, "🧪 " + agent.replace(/_/g, " ").toUpperCase() + "\n\n" + message, topic && topic.thread_id);
       return json({ ok: true });
     } catch (error) {
       return json({ error: "Telegram progress delivery failed." }, 502);
