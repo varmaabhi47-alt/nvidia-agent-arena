@@ -9,7 +9,7 @@ from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordina
 from .research import (search_papers, fetch_open_access_full_text, expand_openalex_citation_graph, search_transfer_prior_art, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, deduplicate_papers)
 from .internet import execute_tool_call, TOOL_CATALOG
 from .evaluation import evaluate_report, enforce_evidence_first_summary
-from .evidence import append_verbatim_source_excerpts
+from .evidence import append_verbatim_source_excerpts, build_shared_evidence_context
 
 
 ACTIVE_ROLES = tuple(role for role in ROLES if role != "integration_synthesizer")
@@ -261,10 +261,10 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
     research_result["transfer_prior_art_audit"] = prior_art_audit
     retrieval_query = task + " " + " ".join(gap.get("statement", "") for gap in gaps)
     research_result["retrieved_passages"] = retrieve_abstract_passages(retrieval_query, merged_papers)
-    research_context = (format_research_context(research_result) + "\n\n" + format_gap_research_context(gaps, gap_links) + "\n\n" + format_cross_field_context(cross_field_candidates) + "\n\n" + format_transfer_prior_art_context(prior_art_audit))
+    research_context = (format_research_context(research_result) + "\n\n" + format_gap_research_context(gaps, gap_links) + "\n\n" + format_cross_field_context(cross_field_candidates) + "\n\n" + format_transfer_prior_art_context(prior_art_audit))\n    shared_evidence_context, shared_evidence_registry = build_shared_evidence_context(merged_papers, max_refs=12)\n    if shared_evidence_context:\n        research_context += "\n\n" + shared_evidence_context
     report = {
         "task": task,
-        "research": research_result,
+        "research": research_result,\n        "shared_evidence_registry": shared_evidence_registry,
         "internet_tools": {"available": list(TOOL_CATALOG), "calls_used": 0, "max_calls": 12, "results": []},
         "started_at": datetime.now(timezone.utc).isoformat(),
         "models": models,
@@ -308,23 +308,25 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
 
     def record_inference(agent, result=None, error=None):
         nonlocal calls_used
-        # One mission call is counted for every transport request, including failures.
-        inference_metrics["requests_attempted"] += 1
-        calls_used += 1
-        entry = {"agent": agent}
+        # Count every actual transport request, including bounded schema-repair calls.
+        attempts = max(1, int((result or {}).get("transport_attempts", 1) or 1))
+        inference_metrics["requests_attempted"] += attempts
+        calls_used += attempts
+        entry = {"agent": agent, "transport_attempts": attempts}
         if error is not None:
-            inference_metrics["requests_failed"] += 1
+            inference_metrics["requests_failed"] += attempts
             entry["error"] = str(error)[:300]
         else:
-            inference_metrics["requests_succeeded"] += 1
+            inference_metrics["requests_succeeded"] += attempts
             for key in ("prompt_tokens", "completion_tokens"):
-                value = result.get(key)
+                value = (result or {}).get(key)
                 entry[key] = value
                 if isinstance(value, (int, float)):
                     inference_metrics[key] += int(value)
-            entry["latency_seconds"] = result.get("latency_seconds")
-            entry["retry_count"] = int(result.get("retry_count", 0) or 0)
-            inference_metrics["latency_seconds_total"] += float(result.get("latency_seconds") or 0)
+            entry["latency_seconds"] = (result or {}).get("latency_seconds")
+            entry["retry_count"] = int((result or {}).get("retry_count", 0) or 0)
+            entry["attempt_metrics"] = (result or {}).get("attempt_metrics", [])
+            inference_metrics["latency_seconds_total"] += float((result or {}).get("latency_seconds") or 0)
             inference_metrics["retry_count"] += entry["retry_count"]
         inference_metrics["total_tokens"] = inference_metrics["prompt_tokens"] + inference_metrics["completion_tokens"]
         inference_metrics["calls"].append(entry)
@@ -355,6 +357,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             result = run_agent_turn(
                 client, role, task, report["conversation"],
                 models.get(role, model), agent_output_tokens, owned_tasks=owned, research_context=research_context,
+                max_repair_attempts=min(1, max(0, (max_calls - 2) - calls_used - 1)),
             )
             status = "ok"
         except Exception as exc:
