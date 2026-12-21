@@ -150,50 +150,86 @@ def normalize_task_proposals(proposals, created_by, existing_tasks):
     return accepted
 
 
-def build_deterministic_synthesis(task, conversation, error):
-    """Never discard completed agent work when the NVIDIA synthesizer truncates."""
+def build_deterministic_synthesis(task, conversation, error=None, evidence_registry=None, candidates=None):
+    """Produce a compact, auditable synthesis without a fragile long-context model call."""
     findings = [
         item for item in conversation
         if item.get("status") == "ok" and item.get("from") in ROLES
         and str(item.get("text", "")).strip()
     ]
     lines = [
-        "## Mission synthesis (deterministic recovery)",
+        "## Research synthesis — deterministic, evidence-preserving",
         "",
-        "**Objective:** " + str(task).strip(),
+        "**Objective:** " + str(task).strip()[:1200],
         "",
-        "The NVIDIA synthesis model did not return a complete answer. The following recovery preserves the actual specialist findings without inventing consensus.",
-        "",
-        "**Coordinator diagnostic:** " + str(error)[:400],
+        "**Synthesis method:** Structured aggregation of completed specialist outputs. No coordinator-generated consensus is implied.",
+        "**Evidence rule:** A verbatim excerpt establishes provenance only; it does not establish that the excerpt entails a transfer hypothesis.",
         "",
         "### Specialist findings",
     ]
     if findings:
         for item in findings:
-            lines.extend(["", "#### " + item["from"].replace("_", " ").title(), str(item["text"]).strip()[:1800]])
+            lines.extend(["", "#### " + item["from"].replace("_", " ").title(), str(item["text"]).strip()[:900]])
     else:
         lines.append("No specialist returned a usable contribution.")
+    lines.extend(["", "### Candidate transfer assessments"])
+    assessments = [
+        assessment for message in conversation
+        for assessment in message.get("transfer_assessments", [])
+        if isinstance(assessment, dict)
+    ]
+    if assessments:
+        for item in assessments:
+            lines.append(
+                "- " + str(item.get("gap_id", "unknown gap")) + " → " +
+                str(item.get("method_reference", "unknown method")) + ": " +
+                str(item.get("mechanism", "No mechanism supplied."))[:450]
+            )
+            lines.append("  Status: assessment supplied; independent mathematical and empirical verification still required.")
+    else:
+        lines.append("No complete structured transfer assessment was returned.")
+    if candidates:
+        lines.extend(["", "### Unassessed candidate leads"])
+        assessed = {(x.get("gap_id"), x.get("method_reference")) for x in assessments}
+        for item in candidates:
+            if (item.get("gap_id"), item.get("method_reference")) not in assessed:
+                lines.append("- " + str(item.get("gap_id")) + " → " + str(item.get("method_reference")) +
+                             ": " + str(item.get("method_title", "")) + " (unassessed; do not treat as a finding).")
+    lines.extend(["", "### Verified source excerpts"])
+    usable = [item for item in (evidence_registry or []) if item.get("verbatim_match") and item.get("excerpt")]
+    if usable:
+        for item in usable[:6]:
+            lines.append(
+                f'**[{item.get("reference")}] {item.get("title", "Source")}** — {item.get("evidence_level", "unknown")}'
+            )
+            lines.append(f'Evidence [{item.get("reference")}]: "{item.get("excerpt")}"')
+    else:
+        lines.append("No source excerpt met the exact-match and minimum-length checks.")
     lines.extend([
         "",
-        "### Next step",
-        "Use the findings above as the working record. Resolve explicit disagreements, verify cited sources and run the proposed tests before treating any conclusion as established.",
+        "### Confidence and limitations",
+        "- Candidate matches are leads, not validated discoveries.",
+        "- Abstract-only evidence is weaker than full-text verification.",
+        "- No claim of mathematical correctness, novelty, or empirical benefit is made without a complete assessment and independent test.",
+        "- Next action: recover missing specialist assessments, verify source limitations in full text, and test each mechanism against explicit counterexamples.",
     ])
     return "\n".join(lines)
+
 
 
 def call_budget_plan(max_calls):
     """Reserve capacity before scheduling so recovery and synthesis cannot be starved."""
     if max_calls not in (6, 10, 12, 16, 20):
         raise ValueError("max_calls must be one of 6, 10, 12, 16 or 20")
-    synthesis_reserve = min(4, max(2, max_calls // 4))
-    recovery_reserve = min(3, max(1, max_calls // 8))
-    specialist_slots = max(1, max_calls - synthesis_reserve - recovery_reserve)
+    synthesis_reserve = 0  # deterministic aggregation replaces truncation-prone coordinator calls
+    recovery_reserve = max(2, max_calls // 4)
+    specialist_slots = max(1, max_calls - recovery_reserve)
     return {
         "hard_limit": max_calls,
         "specialist_initial_slots": specialist_slots,
         "specialist_recovery_reserve": recovery_reserve,
         "synthesis_reserve": synthesis_reserve,
-        "synthesis_sections": max(1, synthesis_reserve - 1),
+        "synthesis_sections": 0,
     }
 
 
@@ -317,7 +353,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
     try:
         source_result = execute_tool_call({
             "name": "search_scholarly_papers",
-            "arguments": {"query": str(task)[:220]},
+            "arguments": {"query": str(build_research_query(task))[:220]},
         })
     except Exception as exc:
         source_result = {"error": f"{type(exc).__name__}: {str(exc)[:300]}", "results": []}
@@ -401,11 +437,11 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
         call_error = None
         try:
             # A bounded completion floor reduces incomplete JSON at the old 500-token default.
-            agent_output_tokens = min(1200, max(900, max_tokens))
+            agent_output_tokens = min(1200, max(700, max_tokens))
             result = run_agent_turn(
                 client, role, task, report["conversation"],
                 models.get(role, model), agent_output_tokens, owned_tasks=owned, research_context=research_context,
-                max_repair_attempts=min(1, max(0, (max_calls - budget_plan["synthesis_reserve"]) - calls_used - 1)),
+                max_repair_attempts=0,
             )
             status = "ok"
         except Exception as exc:
@@ -599,83 +635,20 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
 
     final = {"status": "skipped"}
     if calls_used < max_calls:
-        synthesis_model = models.get("judge", model)
-        specialist_messages = [
-            item for item in report["conversation"]
-            if item.get("status") == "ok" and item.get("from") in ROLES
-        ]
-        section_count = min(
-            budget_plan["synthesis_sections"],
-            max(1, len(specialist_messages)),
-        )
-        chunk_size = max(1, (len(specialist_messages) + section_count - 1) // section_count)
-        chunks = [
-            specialist_messages[index:index + chunk_size]
-            for index in range(0, len(specialist_messages), chunk_size)
-        ][:section_count]
-        chunk_summaries = []
-        synthesis_errors = []
-        for index, chunk in enumerate(chunks, 1):
-            if calls_used >= max_calls - 1:
-                break
-            try:
-                section = run_coordinator(
-                    client,
-                    task + f"\\n\\nSYNTHESIS SECTION {index}/{len(chunks)}: summarize only this specialist subset; preserve evidence IDs, disagreements, and unknowns. Do not produce the overall verdict yet.",
-                    chunk,
-                    synthesis_model,
-                    max_tokens=min(900, max(650, max_tokens)),
-                    task_board=report["task_board"],
-                    research_context=research_context,
-                    reasoning_budget=min(256, max(128, max_tokens // 3)),
-                    internet_tool_usage=report["internet_tools"],
-                )
-                record_inference("integration_synthesizer_section_" + str(index), section)
-                chunk_summaries.append({
-                    "sequence": index,
-                    "from": "integration_synthesizer",
-                    "to": "final integration",
-                    "status": "ok",
-                    "text": str(section.get("text", ""))[:5000],
-                    "protocol_valid": True,
-                })
-            except Exception as exc:
-                record_inference("integration_synthesizer_section_" + str(index), error=exc)
-                synthesis_errors.append(str(exc)[:300])
-        if calls_used < max_calls:
-            try:
-                if not chunk_summaries:
-                    raise RuntimeError("No section synthesis completed; preserving specialist transcript.")
-                final = {
-                    "status": "ok",
-                    **run_coordinator(
-                        client,
-                        task + "\\n\\nIntegrate the following section summaries into the final answer. Distinguish verified facts, hypotheses, and unresolved questions. Preserve disagreements and cite only supplied evidence IDs.",
-                        chunk_summaries,
-                        synthesis_model,
-                        max_tokens=min(1600, max(1200, max_tokens * 2)),
-                        task_board=report["task_board"],
-                        research_context=research_context,
-                        reasoning_budget=min(512, max(128, min(1600, max(1200, max_tokens * 2)) // 4)),
-                        internet_tool_usage=report["internet_tools"],
-                    ),
-                    "synthesis_mode": "chunked_nvidia",
-                    "synthesis_sections_completed": len(chunk_summaries),
-                    "synthesis_section_errors": synthesis_errors,
-                }
-                record_inference("integration_synthesizer_final", final)
-            except Exception as exc:
-                record_inference("integration_synthesizer_final", error=exc)
-                final = {
-                    "status": "ok",
-                    "text": build_deterministic_synthesis(task, report["conversation"], exc),
-                    "synthesis_mode": "evidence_preserving_fallback",
-                    "synthesis_warning": str(exc)[:500],
-                    "synthesis_sections_completed": len(chunk_summaries),
-                    "synthesis_section_errors": synthesis_errors,
-                }
-    if isinstance(final, dict) and final.get("status") == "ok":
-        final["text"] = append_verbatim_source_excerpts(final.get("text", ""), report["research"].get("papers", []))
+        # SYNTHESIS SECTION calls intentionally removed: aggregation is deterministic.
+    final = {
+        "status": "ok",
+        "text": build_deterministic_synthesis(
+            task, report["conversation"], None,
+            evidence_registry=report.get("shared_evidence_registry", []),
+            candidates=report.get("research", {}).get("cross_field_candidates", []),
+        ),
+        "synthesis_mode": "deterministic_evidence_preserving",
+        "synthesis_sections_completed": 0,
+        "synthesis_section_errors": [],
+        "synthesis_warning": "No coordinator model call was made; synthesis is deterministic to avoid truncation and fabricated consensus.",
+    }
+    final["text"] = append_verbatim_source_excerpts(final.get("text", ""), report["research"].get("papers", []))
     report["final_summary"] = final
     enforce_evidence_first_summary(report)
     report["inference_metrics"] = inference_metrics
