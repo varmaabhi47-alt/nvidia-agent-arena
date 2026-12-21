@@ -50,7 +50,7 @@ def resolve_initial_agents(task):
         if re.search(r"@" + re.escape(alias) + r"\b", latest, re.I):
             selected.append(canonical)
     selected = [role for role in dict.fromkeys(selected) if role not in FINAL_ONLY_ROLES]
-    return selected or ["mission_commander"]
+    return selected or list(ACTIVE_ROLES)
 
 
 def expand_recipients(recipients, current_role):
@@ -106,6 +106,37 @@ def normalize_task_proposals(proposals, created_by, existing_tasks):
     return accepted
 
 
+def build_deterministic_synthesis(task, conversation, error):
+    """Never discard completed agent work when the NVIDIA synthesizer truncates."""
+    findings = [
+        item for item in conversation
+        if item.get("status") == "ok" and item.get("from") in ROLES
+        and str(item.get("text", "")).strip()
+    ]
+    lines = [
+        "## Mission synthesis (deterministic recovery)",
+        "",
+        "**Objective:** " + str(task).strip(),
+        "",
+        "The NVIDIA synthesis model did not return a complete answer. The following recovery preserves the actual specialist findings without inventing consensus.",
+        "",
+        "**Coordinator diagnostic:** " + str(error)[:400],
+        "",
+        "### Specialist findings",
+    ]
+    if findings:
+        for item in findings:
+            lines.extend(["", "#### " + item["from"].replace("_", " ").title(), str(item["text"]).strip()[:1800]])
+    else:
+        lines.append("No specialist returned a usable contribution.")
+    lines.extend([
+        "",
+        "### Next step",
+        "Use the findings above as the working record. Resolve explicit disagreements, verify cited sources and run the proposed tests before treating any conclusion as established.",
+    ])
+    return "\\n".join(lines)
+
+
 def execute(client, task, models, max_calls=50, max_tokens=500):
     if max_calls not in (6, 10, 12, 16, 50, 100, 200, 500):
         raise ValueError("max_calls must be one of 6, 10, 12, 16, 50, 100, 200 or 500")
@@ -130,7 +161,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             "final_synthesis_role": "integration_synthesizer (final-only)",
         },
         "coordination": {
-            "style": "one mission commander plus flat specialists; direct specialist collaboration; no management loops",
+            "style": "flat specialist swarm with a lightweight mission commander; direct collaboration; no management loops",
             "turn_limit": max_calls - 1,
             "agent_roster": list(ACTIVE_ROLES),
             "directly_addressed": [],
@@ -146,7 +177,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     calls_used = 0
     followup_roles = set()
 
-    while pending and calls_used < max_calls - 1:
+    # Reserve two requests for final synthesis plus one compact recovery attempt.\n    while pending and calls_used < max_calls - 2:
         role, task_id = pending.popleft()
         queued.discard(role)
         if role in FINAL_ONLY_ROLES or turns_by_agent[role] >= 2 or (turns_by_agent[role] >= 1 and role not in followup_roles):
@@ -291,14 +322,49 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
 
     final = {"status": "skipped"}
     if calls_used < max_calls:
+        synthesis_model = models.get("judge", model)
         try:
             final = {
                 "status": "ok",
-                **run_coordinator(client, task, report["conversation"], models.get("judge", model), max_tokens, report["task_board"], research_context),
+                **run_coordinator(
+                    client, task, report["conversation"], synthesis_model,
+                    max_tokens=4096, task_board=report["task_board"],
+                    research_context=research_context, reasoning_budget=768,
+                ),
+                "synthesis_mode": "nvidia",
             }
-        except Exception as exc:
-            final = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
-        calls_used += 1
+        except Exception as first_error:
+            calls_used += 1
+            if calls_used < max_calls:
+                try:
+                    final = {
+                        "status": "ok",
+                        **run_coordinator(
+                            client, task, report["conversation"], synthesis_model,
+                            max_tokens=3072, task_board=report["task_board"],
+                            research_context=research_context, reasoning_budget=384,
+                            recovery=True,
+                        ),
+                        "synthesis_mode": "nvidia_recovery",
+                        "first_attempt_error": str(first_error)[:400],
+                    }
+                except Exception as second_error:
+                    final = {
+                        "status": "ok",
+                        "text": build_deterministic_synthesis(task, report["conversation"], second_error),
+                        "synthesis_mode": "evidence_preserving_fallback",
+                        "synthesis_warning": str(second_error)[:500],
+                    }
+                    calls_used += 1
+            else:
+                final = {
+                    "status": "ok",
+                    "text": build_deterministic_synthesis(task, report["conversation"], first_error),
+                    "synthesis_mode": "evidence_preserving_fallback",
+                    "synthesis_warning": str(first_error)[:500],
+                }
+        else:
+            calls_used += 1
 
     report["final_summary"] = final
     report["quality_diagnostics"] = evaluate_report(report)
