@@ -195,6 +195,10 @@ def evaluate_report(report):
             "passed": not completed_without_verification,
             "unverified_completion_claims": completed_without_verification,
         },
+        "internet_tool_protocol": {
+            "passed": sum(int(item.get("rejected_tool_calls", 0) or 0) for item in conversation) == 0,
+            "rejected_calls": sum(int(item.get("rejected_tool_calls", 0) or 0) for item in conversation),
+        },
         "internet_tool_budget": {
             "passed": 0 <= tool_calls <= tool_limit,
             "calls_used": tool_calls,
@@ -232,9 +236,17 @@ def evaluate_report(report):
     evidence_required = bool(report.get("research", {}).get("papers")) and any(
         item.get("status") == "ok" for item in agent_messages
     )
+    final_text = str(report.get("final_summary", {}).get("text", ""))
+    final_excerpt_count = sum(1 for item in evidence_audit.get("evidence_registry", [])
+                              if item.get("author") == "integration_synthesizer")
+    final_citations = bool(re.search(r"\[R\d+\]", final_text))
     checks["citation_excerpt_verification"] = {
-        "passed": evidence_audit["passed"] and (not evidence_required or evidence_audit["checked_excerpts"] > 0),
+        "passed": evidence_audit["passed"] and
+                  (not evidence_required or evidence_audit["checked_excerpts"] > 0) and
+                  (not evidence_required or final_excerpt_count > 0),
         "evidence_required_when_papers_available": evidence_required,
+        "final_summary_citations_present": final_citations,
+        "final_summary_verified_excerpts": final_excerpt_count,
         "checked_excerpts": evidence_audit["checked_excerpts"],
         "valid_excerpts": evidence_audit["valid_excerpts"],
         "missing_excerpts": evidence_audit["missing_excerpts"],

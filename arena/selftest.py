@@ -1,10 +1,11 @@
 import json
 import os
 import tempfile
-from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_json_object
+from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_json_object, normalize_tool_request
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution
 from .research import (canonical_paper_key, deduplicate_papers, format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
-from .evidence import audit_citation_evidence
+from .evidence import audit_citation_evidence, append_verbatim_source_excerpts
+from .contracts import validate_agent_message
 from .research import fetch_open_access_full_text, expand_openalex_citation_graph
 from .evaluation import audit_metric_claims, audit_transfer_assessments, audit_synthesis_claims, evaluate_report
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
@@ -222,6 +223,17 @@ def test_json_extractor_handles_braces_inside_strings():
     assert _extract_json_object('{"message":"truncated"') is None
     assert _extract_json_object('{"message":"valid"} extra commentary') is None
     assert _extract_json_object('prefix {"message":"valid"} suffix') is None
+
+
+def test_tool_call_shape_normalization():
+    assert normalize_tool_request({"name": "web_search", "arguments": {"query": "test query"}}) == {
+        "name": "web_search", "arguments": {"query": "test query"}}
+    assert normalize_tool_request({"tool": "web_search", "input": {"query": "test query"}}) == {
+        "name": "web_search", "arguments": {"query": "test query"}}
+    assert normalize_tool_request({"function": {"name": "web_search", "arguments": json.dumps({"query": "test query"})}}) == {
+        "name": "web_search", "arguments": {"query": "test query"}}
+    assert normalize_tool_request({"name": "", "arguments": {}}) is None
+    assert normalize_tool_request({"name": "delete_repo", "arguments": {}}) is None
 
 
 def test_agent_protocol_rejects_truncated_json():
@@ -460,6 +472,25 @@ def test_mechanism_transfer_assessment_gate():
     assert not audit["passed"] and "evidence_refs_must_include_source_and_method" in audit["missing_or_incomplete"][0]["missing_fields"]
 
 
+def test_quality_gate_requires_final_source_evidence():
+    report = {
+        "research": {"papers": [{"abstract": "A sufficiently long source-backed abstract passage is available for evidence."}],
+                     "cross_field_candidates": []},
+        "conversation": [{"from": "science_intelligence", "status": "ok", "protocol_valid": True, "text": "Initial finding."}],
+        "coordination": {"directly_addressed": ["science_intelligence"]},
+        "final_summary": {"status": "ok", "text": "The paper establishes a result [R1]."},
+        "internet_tools": {"calls_used": 0, "max_calls": 12},
+        "limits": {"max_calls": 12},
+        "calls_attempted": 1,
+        "inference_metrics": {"requests_attempted": 1},
+    }
+    diagnostics = evaluate_report(report)
+    assert "citation_excerpt_verification" in diagnostics["failed_checks"]
+    report["final_summary"]["text"] = 'Evidence [R1]: "A sufficiently long source-backed abstract passage is available for evidence."'
+    diagnostics = evaluate_report(report)
+    assert "citation_excerpt_verification" not in diagnostics["failed_checks"]
+
+
 def test_quality_benchmark_fixture():
     with open("eval/quality_benchmark.jsonl", encoding="utf-8") as handle:
         cases = [json.loads(line) for line in handle if line.strip()]
@@ -484,6 +515,51 @@ def test_ranked_abstract_passage_retrieval():
     assert "Retrieved abstract passages" in context and "[R1-P1]" in context
 
 
+
+def test_strict_agent_contract_and_transfer_batch():
+    valid = {
+        "message": "Assess the transfer mechanism.",
+        "to": [],
+        "tool_calls": [],
+        "tasks": [],
+        "code_patch": "",
+        "transfer_assessments": [{
+            "gap_id": "G1", "method_reference": "R2",
+            "mechanism": "Independent sensor observations reduce estimator variance.",
+            "assumptions": ["Measurement errors are not perfectly correlated."],
+            "target_domain_constraints": ["Clinical measurements have distinct noise profiles."],
+            "predicted_effect": "Lower variance than the single-sensor baseline.",
+            "falsification_test": "Compare fused and baseline estimates on a held-out cohort.",
+            "failure_criteria": "No improvement over the preregistered baseline.",
+            "prior_art_status": "No lexical match in retrieved corpus; not exhaustive.",
+            "evidence_refs": ["R1", "R2"], "confidence": "low"
+        }]
+    }
+    normalized, errors = validate_agent_message(valid)
+    assert errors is None and len(normalized["transfer_assessments"]) == 1
+    invalid = dict(valid)
+    invalid["transfer_assessments"] = [dict(valid["transfer_assessments"][0], evidence_refs=["R1"])]
+    normalized, errors = validate_agent_message(invalid)
+    assert normalized is None and errors and any("evidence_refs" in item["field"] for item in errors)
+    too_many = dict(valid, transfer_assessments=valid["transfer_assessments"] * 6)
+    normalized, errors = validate_agent_message(too_many)
+    assert normalized is None and errors
+
+
+def test_final_summary_gets_only_verbatim_source_excerpt():
+    papers = [{"abstract": "A sufficiently detailed abstract sentence describes the exact experimental setup and reports the observed outcome under controlled conditions."}]
+    text = append_verbatim_source_excerpts("Claim [R1].", papers)
+    assert 'Evidence [R1]: "A sufficiently detailed abstract sentence' in text
+    report = {
+        "research": {"papers": papers},
+        "conversation": [],
+        "final_summary": {"status": "ok", "text": text}
+    }
+    audit = audit_citation_evidence(report)
+    assert audit["passed"] and audit["valid_excerpts"] == 1
+    assert "semantic entailment verdict" in text
+
+
 def run_tests():
     test_cross_source_paper_identity_deduplication()
     test_arxiv_search_relaxes_once_when_strict_query_is_empty()
@@ -494,14 +570,18 @@ def run_tests():
     test_multisource_and_citation_expansion()
     test_json_extractor_handles_braces_inside_strings()
     test_agent_protocol_rejects_truncated_json()
+    test_tool_call_shape_normalization()
     test_engine_inference_telemetry()
     test_ranked_abstract_passage_retrieval()
     test_report_quality_gates()
     test_quality_benchmark_fixture()
+    test_quality_gate_requires_final_source_evidence()
     test_gap_driven_research_planning()
     test_cross_field_transfer_triage()
     test_transfer_prior_art_screen()
     test_mechanism_transfer_assessment_gate()
+    test_strict_agent_contract_and_transfer_batch()
+    test_final_summary_gets_only_verbatim_source_excerpt()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
