@@ -149,7 +149,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     while pending and calls_used < max_calls - 1:
         role, task_id = pending.popleft()
         queued.discard(role)
-        if role in FINAL_ONLY_ROLES or (turns_by_agent[role] >= 1 and role not in followup_roles):
+        if role in FINAL_ONLY_ROLES or turns_by_agent[role] >= 2 or (turns_by_agent[role] >= 1 and role not in followup_roles):
             continue
         followup_roles.discard(role)
         turns_by_agent[role] += 1
@@ -211,6 +211,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             "status": status,
             "text": str(result.get("message", ""))[:3200],
             "sequence": sequence,
+            "to": recipients,
         }, ensure_ascii=False), flush=True)
 
         for requested in tool_requests:
@@ -235,7 +236,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                 "protocol_valid": True,
             })
 
-        if tool_requests and role not in queued and turns_by_agent[role] == 1:
+        if tool_requests and role not in queued and turns_by_agent[role] < 2:
             pending.append((role, task_id))
             queued.add(role)
             followup_roles.add(role)
@@ -254,9 +255,10 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                 "verification_required": True,
             }
             report["task_board"].append(item)
-            if proposal["owner"] not in queued:
+            if turns_by_agent[proposal["owner"]] < 2 and proposal["owner"] not in queued:
                 pending.append((proposal["owner"], new_id))
                 queued.add(proposal["owner"])
+                followup_roles.add(proposal["owner"])
 
         # Implementation missions always get a designer and independent test, verification,
         # and adversarial review. This deterministic reserve prevents leadership-only loops.
@@ -267,9 +269,10 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                     queued.add(specialist)
 
         for recipient in recipients:
-            if turns_by_agent[recipient] == 0 and recipient not in queued:
+            if turns_by_agent[recipient] < 2 and recipient not in queued:
                 pending.append((recipient, None))
                 queued.add(recipient)
+                followup_roles.add(recipient)
 
     report["coordination"]["pending_recipients_at_limit"] = [role for role, _ in pending]
     report["coordination"]["turns_by_agent"] = turns_by_agent
