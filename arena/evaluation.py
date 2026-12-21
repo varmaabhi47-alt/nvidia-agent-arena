@@ -4,6 +4,7 @@ These checks measure trace integrity and process discipline, not whether an
 LLM's reasoning is factually correct. They deliberately make no model calls.
 """
 import re
+from .evidence import audit_citation_evidence
 
 
 def evaluate_report(report):
@@ -86,11 +87,20 @@ def evaluate_report(report):
             "status": report.get("final_summary", {}).get("status", "missing"),
         },
     }
+    evidence_audit = audit_citation_evidence(report)
+    checks["citation_excerpt_verification"] = {
+        "passed": evidence_audit["passed"],
+        "checked_excerpts": evidence_audit["checked_excerpts"],
+        "valid_excerpts": evidence_audit["valid_excerpts"],
+        "missing_excerpts": evidence_audit["missing_excerpts"],
+        "invalid_excerpts": evidence_audit["invalid_excerpts"],
+    }
     failed = [name for name, result in checks.items() if not result["passed"]]
     return {
         "type": "deterministic_process_diagnostics",
         "not_a_semantic_accuracy_score": True,
         "checks": checks,
+        "citation_evidence_audit": evidence_audit,
         "passed_checks": len(checks) - len(failed),
         "total_checks": len(checks),
         "failed_checks": failed,
