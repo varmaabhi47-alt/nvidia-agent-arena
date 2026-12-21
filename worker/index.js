@@ -66,6 +66,47 @@ async function triggerTelegramRunner(env) {
   return last;
 }
 
+function isResearchMission(text) {
+  const t = String(text || "").trim();
+  if (/^@(team|mission_commander|chief_engineer|science_intelligence|first_principles_engineer|mechanism_engineer|systems_architect|solution_designer|process_engineer|test_engineer|verification_engineer|red_team|engineering|first_principles|operations|test_reliability|adversarial)\\b/i.test(t)) return true;
+  return /\\b(research|investigate|deep dive|literature review|systematic review|build|create|design|implement|debug|fix|develop|architect|experiment|benchmark|audit|analy[sz]e|compare|evaluate|discover|solve|find sources|scan|scrape|deploy|refactor|write code|make an agent|make a system)\\b/i.test(t)
+    || t.length > 650
+    || /\\b(step[- ]by[- ]step plan|full project|complete project|end[- ]to[- ]end)\\b/i.test(t);
+}
+
+async function telegramFastReply(env, chatId, userText) {
+  if (!env.NVIDIA_API_KEY) {
+    await telegramSend(env, chatId, "Fast chat is not configured right now. Please try again later.");
+    return;
+  }
+  const response = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + env.NVIDIA_API_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: env.CHAT_MODEL || DEFAULT_MODEL,
+      messages: [
+        { role: "system", content: "You are Agent Arena's fast conversational agent. Answer ordinary questions, greetings, explanations and brainstorming directly and quickly. Do not pretend to have launched the research team, searched sources, run code, or verified anything. If the user asks for a substantial research, engineering, investigation, implementation or multi-step task, briefly tell them to resend it prefixed with @team to launch the full research mission." },
+        { role: "user", content: userText }
+      ],
+      max_tokens: 700,
+      temperature: 0.35,
+      stream: false
+    })
+  });
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 500);
+    await telegramSend(env, chatId, "Fast chat couldn't reach NVIDIA (" + response.status + "). " + detail);
+    return;
+  }
+  const data = await response.json();
+  const answer = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  if (typeof answer !== "string" || !answer.trim()) {
+    await telegramSend(env, chatId, "Fast chat returned an empty response. Please try again.");
+    return;
+  }
+  await telegramSend(env, chatId, answer.trim());
+}
+
 async function telegramWebhook(request, env) {
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) {
     return json({ error: "Telegram bot token and webhook secret are not configured." }, 503);
@@ -105,6 +146,14 @@ async function telegramWebhook(request, env) {
         "NVIDIA Agent Arena is connected. Send a task to start a mission.\n\nUse @team for the full specialist team, or @red_team / @engineering to target specialists. Ordinary messages go to Mission Commander.\n\nMissions are queued one at a time. Current implementation uses a 16-call ceiling.");
     } catch {}
     return json({ ok: true });
+  }
+  if (!isResearchMission(text)) {
+    try {
+      await telegramFastReply(env, message.chat.id, text);
+    } catch {
+      try { await telegramSend(env, message.chat.id, "Fast chat failed unexpectedly. Please retry, or prefix a substantial task with @team to launch the research mission."); } catch {}
+    }
+    return json({ ok: true, mode: "fast_chat" });
   }
   if (text.length > 5000) {
     try { await telegramSend(env, message.chat.id, "Please keep each mission under 5,000 characters."); } catch {}
