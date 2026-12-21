@@ -62,7 +62,7 @@ async function telegramWebhook(request, env) {
     try { await telegramSend(env, message.chat.id, allowed.length ? "This Arena bot is private. Your Telegram account is not on its access list." : "The bot owner still needs to finish the private access setup. Send /whoami to retrieve your Telegram user ID."); } catch {}
     return json({ ok: true });
   }
-  if (!env.DB || !env.ARENA_GITHUB_TOKEN || !env.TELEGRAM_INTERNAL_SECRET) {
+  if (!env.DB || !env.TELEGRAM_INTERNAL_SECRET) {
     try { await telegramSend(env, message.chat.id, "Telegram is authenticated, but the Arena bridge is not fully configured yet."); } catch {}
     return json({ ok: true });
   }
