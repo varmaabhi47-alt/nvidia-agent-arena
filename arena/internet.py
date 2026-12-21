@@ -81,9 +81,11 @@ def _text(value, limit=500):
     return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
 
 def _query(args):
-    query = _text(args.get("query"), 240)
+    raw = args.get("query") or args.get("question") or args.get("topic") or args.get("search_terms") or ""
+    query = _text(raw, 240)
+    query = re.sub(r"^[\\s\\W_]+|[\\s\\W_]+$", "", query)
     if len(query) < 3:
-        raise ValueError("Provide a query of at least three characters.")
+        raise ValueError("Search query is missing or too short; provide a topic-specific query (at least 3 characters).")
     return query
 
 class _SearchResults(html.parser.HTMLParser):
@@ -115,10 +117,26 @@ class _SearchResults(html.parser.HTMLParser):
 
 def web_search(args):
     query = _query(args)
-    url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query})
-    raw, _ = _get(url, headers={"Accept": "text/html"})
+    variants = [query]
+    simplified = re.sub(r"[^A-Za-z0-9\\s-]", " ", query)
+    simplified = re.sub(r"\\s+", " ", simplified).strip()
+    if simplified and simplified.casefold() != query.casefold():
+        variants.append(simplified[:200])
     parser = _SearchResults()
-    parser.feed(raw.decode("utf-8", "replace"))
+    last_error = None
+    for candidate in variants[:2]:
+        try:
+            url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": candidate})
+            raw, _ = _get(url, headers={"Accept": "text/html"})
+            parser = _SearchResults()
+            parser.feed(raw.decode("utf-8", "replace"))
+            if parser.items:
+                query = candidate
+                break
+        except Exception as exc:
+            last_error = exc
+    if not parser.items and last_error:
+        raise last_error
     results, seen = [], set()
     for item in parser.items:
         if item["url"] not in seen:
