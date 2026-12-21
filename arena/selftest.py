@@ -123,6 +123,7 @@ def test_full_text_evidence_audit_and_oa_pdf_fetch():
         headers = {"Content-Type": "application/pdf"}
         def __enter__(self): return self
         def __exit__(self, *args): return False
+        def geturl(self): return "https://repository.example/open-paper.pdf"
         def read(self, limit): return b"%PDF-1.4 test"
     from . import internet
     with patch.object(internet._OPENER, "open", return_value=FakeResponse()):
