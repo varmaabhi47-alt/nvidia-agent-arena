@@ -440,9 +440,16 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
             agent_output_tokens = min(1200, max(128, max_tokens))
             agent_task = task
             agent_research_context = research_context
-            if role == "mechanism_engineer" and task_id == "transfer-assessment-recovery":
-                candidates = report.get("research", {}).get("cross_field_candidates", [])[:3]
-                gaps_for_assessment = report.get("research", {}).get("research_gaps", [])
+            if isinstance(task_id, str) and task_id.startswith("transfer-assessment-recovery:"):
+                _, gap_id, method_reference = task_id.split(":", 2)
+                candidates = [
+                    item for item in report.get("research", {}).get("cross_field_candidates", [])
+                    if item.get("gap_id") == gap_id and item.get("method_reference") == method_reference
+                ][:1]
+                gaps_for_assessment = [
+                    item for item in report.get("research", {}).get("research_gaps", [])
+                    if item.get("gap_id") == gap_id
+                ]
                 papers_by_ref = {
                     paper.get("reference"): paper for paper in report.get("research", {}).get("papers", [])
                 }
@@ -451,21 +458,24 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                     refs.add(candidate.get("source_reference"))
                     refs.add(candidate.get("method_reference"))
                 focused = {
-                    "candidate_transfers": candidates,
-                    "source_gaps": gaps_for_assessment,
+                    "candidate_transfer": candidates[0] if candidates else {},
+                    "source_gap": gaps_for_assessment[0] if gaps_for_assessment else {},
                     "relevant_sources": [
                         {key: paper.get(key) for key in ("reference", "title", "abstract", "full_text", "full_text_status", "url")}
                         for ref in sorted(refs) if (paper := papers_by_ref.get(ref))
                     ],
-                    "shared_verified_excerpts": report.get("shared_evidence_registry", []),
+                    "shared_verified_excerpts": [
+                        item for item in report.get("shared_evidence_registry", [])
+                        if item.get("reference") in refs
+                    ],
                 }
                 agent_task += (
-                    "\n\nMANDATORY TARGETED RECOVERY: Return one complete structured transfer_assessment "
-                    "for EACH candidate pair. Do not merely describe a plan. If evidence is insufficient, "
-                    "complete every field with explicit unknown/insufficient-evidence statements; never invent equations "
-                    "or support. Candidate data: " + json.dumps(focused, ensure_ascii=False)[:6500]
+                    "\n\nMANDATORY SINGLE-CANDIDATE RECOVERY: Return exactly ONE complete structured "
+                    "transfer_assessment for this candidate pair. Do not merely describe a plan. If evidence "
+                    "is insufficient, complete every field with explicit unknown/insufficient-evidence statements; "
+                    "never invent equations or support. Candidate data: " + json.dumps(focused, ensure_ascii=False)[:5000]
                 )
-                agent_research_context = "Assess only the candidate pairs and source excerpts embedded in the mandatory recovery task."
+                agent_research_context = "Assess only the single candidate pair and source excerpts embedded in the mandatory recovery task."
             result = run_agent_turn(
                 client, role, agent_task, report["conversation"],
                 models.get(role, model), agent_output_tokens, owned_tasks=owned, research_context=agent_research_context,
@@ -556,9 +566,16 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                     {"gap_id": item.get("gap_id"), "method_reference": item.get("method_reference")}
                     for item in missing_candidates
                 ]
-                pending.appendleft((role, "transfer-assessment-recovery"))
-                queued.add(role)
-                followup_roles.add(role)
+                assessor_roles = ("mechanism_engineer", "first_principles_engineer", "verification_engineer")
+                available_assessors = [
+                    assessor for assessor in assessor_roles
+                    if turns_by_agent[assessor] < 2 and assessor not in queued
+                ]
+                for candidate, assessor in zip(missing_candidates[:3], available_assessors):
+                    recovery_task = "transfer-assessment-recovery:" + str(candidate.get("gap_id")) + ":" + str(candidate.get("method_reference"))
+                    pending.appendleft((assessor, recovery_task))
+                    queued.add(assessor)
+                    followup_roles.add(assessor)
 
         # One bounded, separately budget-counted retry for malformed structured output.
         if status == "error" and result.get("protocol_valid") is False and turns_by_agent[role] < 2 and role not in queued:
