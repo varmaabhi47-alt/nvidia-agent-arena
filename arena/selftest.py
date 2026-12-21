@@ -39,6 +39,51 @@ def test_nvidia_client_single_budgeted_call():
 
 
 
+def test_pydantic_client_single_budgeted_call():
+    import openai
+    import pydantic_ai
+    from pydantic_ai.models import openai as pydantic_openai
+    from pydantic_ai.profiles import openai as pydantic_profiles
+    import importlib
+    openai_compatible = importlib.import_module("pydantic_ai.providers.openai_compatible")
+    calls = {"run": 0, "closed": 0, "settings": None}
+
+    class FakeAsyncOpenAI:
+        def __init__(self, **kwargs):
+            assert kwargs["max_retries"] == 0
+        async def close(self):
+            calls["closed"] += 1
+
+    class FakeAgent:
+        def __init__(self, model, output_type, retries):
+            assert output_type is str and retries == 0
+        async def run(self, user, instructions, model_settings):
+            calls["run"] += 1
+            calls["settings"] = model_settings
+            return SimpleNamespace(
+                output="adapter works",
+                response=SimpleNamespace(finish_reason="stop"),
+                usage=SimpleNamespace(input_tokens=7, output_tokens=3),
+            )
+
+    with patch.object(openai, "AsyncOpenAI", FakeAsyncOpenAI):
+        with patch.object(pydantic_ai, "Agent", FakeAgent):
+            with patch.object(pydantic_openai, "OpenAIChatModel", lambda *a, **k: object()):
+                with patch.object(pydantic_profiles, "OpenAIModelProfile", lambda **k: object()):
+                    with patch.object(openai_compatible, "OpenAICompatibleProvider", lambda *a, **k: object()):
+                        from .pydantic_client import NvidiaPydanticClient
+                        client = NvidiaPydanticClient("test-key", "https://example.invalid/v1")
+                        result = client.chat("test-model", "system", "user", 700, 0.1, reasoning_budget=128)
+
+    assert calls["run"] == 1 and calls["closed"] == 1
+    assert result["text"] == "adapter works"
+    assert result["prompt_tokens"] == 7
+    assert result["completion_tokens"] == 3
+    assert result["retry_count"] == 0 and len(result["attempts"]) == 1
+    assert calls["settings"]["max_tokens"] == 700
+    assert calls["settings"]["extra_body"]["reasoning_budget"] == 128
+
+
 def test_verbatim_citation_evidence_audit():
     report = {
         "research": {"papers": [{
@@ -281,6 +326,7 @@ def test_ranked_abstract_passage_retrieval():
 
 def run_tests():
     test_nvidia_client_single_budgeted_call()
+    test_pydantic_client_single_budgeted_call()
     test_verbatim_citation_evidence_audit()
     test_agent_protocol_rejects_truncated_json()
     test_engine_inference_telemetry()
@@ -394,6 +440,7 @@ def run_tests():
     print("PASS: explicit abstract gaps generate bounded targeted follow-up candidates")
     print("PASS: cross-field transfer assessments require mechanisms, assumptions, falsifiable tests and source references")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
+    print("PASS: PydanticAI v2 adapter one-run, zero-retry and NVIDIA reasoning-budget contract")
     print("PASS: exact NVIDIA API call accounting, per-agent token/latency telemetry and pre-evaluation counters")
     print("PASS: truncated specialist JSON is rejected; compact structured outputs are parsed")
     print("PASS: synthesis source, live-search and sigma/p-value claims are audited")
