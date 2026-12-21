@@ -14,7 +14,7 @@ def run_tests():
     assert all(len(prompt) > 30 for prompt in ROLES.values())
     assert set(DIVISIONS) == {"mission_control", "first_principles", "engineering", "operations", "test_reliability", "adversarial"}
     assert sorted(role for members in DIVISIONS.values() for role in members) == sorted(ROLES)
-    assert "question the requirements" in open("arena/agents.py", encoding="utf-8").read()
+    assert "question requirements" in open("arena/agents.py", encoding="utf-8").read()
     engine_source = open("arena/engine.py", encoding="utf-8").read()
     assert "pending" in engine_source and "turn_limit" in engine_source
     assert inspect.signature(execute).parameters["max_calls"].default == 50
