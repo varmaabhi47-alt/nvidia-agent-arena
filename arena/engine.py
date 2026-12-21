@@ -6,6 +6,7 @@ from collections import deque
 from datetime import datetime, timezone
 
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
+from .research import search_papers, format_research_context
 
 
 def resolve_initial_agents(task):
@@ -82,8 +83,11 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         raise ValueError("max_calls must be one of 6, 10, 12, 16, 50, 100, 200 or 500")
     started = time.perf_counter()
     model = models.get("mission_commander") or next(iter(models.values()))
+    research_result = search_papers(task, per_source=5)
+    research_context = format_research_context(research_result)
     report = {
         "task": task,
+        "research": research_result,
         "started_at": datetime.now(timezone.utc).isoformat(),
         "models": models,
         "limits": {"max_calls": max_calls, "max_tokens_per_call": max_tokens},
@@ -124,7 +128,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         try:
             result = run_agent_turn(
                 client, role, task, report["conversation"],
-                models.get(role, model), max_tokens, owned_tasks=owned,
+                models.get(role, model), max_tokens, owned_tasks=owned, research_context=research_context,
             )
             status = "ok"
         except Exception as exc:
@@ -188,7 +192,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         try:
             final = {
                 "status": "ok",
-                **run_coordinator(client, task, report["conversation"], models.get("judge", model), max_tokens, report["task_board"]),
+                **run_coordinator(client, task, report["conversation"], models.get("judge", model), max_tokens, report["task_board"], research_context),
             }
         except Exception as exc:
             final = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
