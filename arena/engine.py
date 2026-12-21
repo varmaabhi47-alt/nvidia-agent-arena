@@ -6,9 +6,10 @@ from collections import deque
 from datetime import datetime, timezone
 
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
-from .research import search_papers, format_research_context
+from .research import (search_papers, fetch_open_access_full_text, expand_openalex_citation_graph, search_transfer_prior_art, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, deduplicate_papers)
 from .internet import execute_tool_call, TOOL_CATALOG
-from .evaluation import evaluate_report
+from .evaluation import evaluate_report, enforce_evidence_first_summary
+from .evidence import append_verbatim_source_excerpts, build_shared_evidence_context
 
 
 ACTIVE_ROLES = tuple(role for role in ROLES if role != "integration_synthesizer")
@@ -28,11 +29,54 @@ def required_specialists(task):
 
 def order_initial_agents(task, initial_roles):
     roles = list(dict.fromkeys(initial_roles))
-    if "mission_commander" not in roles or not is_implementation_task(task):
-        return roles
-    reserved = required_specialists(task)
-    priority = ["mission_commander", *reserved]
+    if is_implementation_task(task):
+        preferred = [
+            "mission_commander", "solution_designer", "test_engineer",
+            "verification_engineer", "red_team", "chief_engineer",
+            "requirements_challenger", "systems_architect",
+            "science_intelligence", "first_principles_engineer",
+            "mechanism_engineer", "process_engineer",
+        ]
+    else:
+        preferred = [
+            "mission_commander", "science_intelligence",
+            "verification_engineer", "red_team",
+            "first_principles_engineer", "mechanism_engineer",
+            "requirements_challenger", "test_engineer",
+            "solution_designer", "chief_engineer", "systems_architect", "process_engineer",
+        ]
+    priority = [role for role in preferred if role in roles]
     return priority + [role for role in roles if role not in priority]
+
+
+def _is_repetitive_contribution(message, conversation):
+    """Reject near-verbatim agent echoes while allowing shared technical vocabulary."""
+    tokens = re.findall(r"[a-z0-9]+", str(message or "").lower())
+    if len(tokens) < 12:
+        return False
+
+    def shingles(values):
+        return {" ".join(values[i:i + 5]) for i in range(max(0, len(values) - 4))}
+
+    current = shingles(tokens)
+    current_set = set(tokens)
+    for prior in conversation:
+        if prior.get("status") != "ok" or not prior.get("from") or str(prior.get("from")).startswith("internet_tool:"):
+            continue
+        previous_tokens = re.findall(r"[a-z0-9]+", str(prior.get("text", "")).lower())
+        if len(previous_tokens) < 12:
+            continue
+        previous = shingles(previous_tokens)
+        if not current or not previous:
+            continue
+        containment = len(current & previous) / min(len(current), len(previous))
+        if containment >= 0.82:
+            return True
+        previous_set = set(previous_tokens)
+        token_containment = len(current_set & previous_set) / max(1, min(len(current_set), len(previous_set)))
+        if min(len(current_set), len(previous_set)) >= 18 and token_containment >= 0.92:
+            return True
+    return False
 
 
 def resolve_initial_agents(task):
@@ -137,16 +181,94 @@ def build_deterministic_synthesis(task, conversation, error):
     return "\n".join(lines)
 
 
-def execute(client, task, models, max_calls=50, max_tokens=500):
-    if max_calls not in (6, 10, 12, 16, 50, 100, 200, 500):
-        raise ValueError("max_calls must be one of 6, 10, 12, 16, 50, 100, 200 or 500")
+def execute(client, task, models, max_calls=12, max_tokens=500):
+    if max_calls not in (6, 10, 12, 16):
+        raise ValueError("max_calls must be one of 6, 10, 12 or 16")
+    if not isinstance(max_tokens, int) or max_tokens < 128 or max_tokens > 4096:
+        raise ValueError("max_tokens must be an integer between 128 and 4096")
     started = time.perf_counter()
     model = models.get("mission_commander") or next(iter(models.values()))
     research_result = search_papers(task, per_source=5)
-    research_context = format_research_context(research_result)
+    primary_papers = list(research_result.get("papers", []))
+    citation_expansion = expand_openalex_citation_graph(primary_papers, per_paper=4, max_seed_papers=3)
+    primary_papers = deduplicate_papers(primary_papers + citation_expansion.get("papers", []))
+    research_result["citation_expansion"] = {
+        "added_papers": len(citation_expansion.get("papers", [])),
+        "errors": citation_expansion.get("errors", []),
+        "strategy": "OpenAlex forward citation expansion; max 3 seed papers x 4 citing works",
+    }
+    gaps = extract_research_gaps(primary_papers, max_gaps=3)
+    followup = search_gap_followups(gaps, per_source=2, max_gaps=3)
+    merged_papers = deduplicate_papers(primary_papers + followup.get("papers", []))
+    research_result["papers"] = merged_papers
+    for index, paper in enumerate(merged_papers, 1):
+        paper["reference"] = f"R{index}"
+    full_text_results = fetch_open_access_full_text(merged_papers, max_papers=5)
+    full_text_map = {item.get("reference"): item for item in full_text_results if item.get("status") == "fetched"}
+    for paper in merged_papers:
+        fetched_text = full_text_map.get(paper.get("reference"))
+        paper["full_text_status"] = "fetched" if fetched_text else next(
+            (item.get("status") for item in full_text_results if item.get("reference") == paper.get("reference")),
+            "not_attempted")
+        if fetched_text:
+            paper["full_text"] = fetched_text.get("text", "")
+            paper["full_text_source_url"] = fetched_text.get("source_url", "")
+    research_result["full_text_fetch"] = [
+        {key: value for key, value in item.items() if key != "text"} for item in full_text_results
+    ]
+    research_result["research_gaps"] = gaps
+    research_result["followup_searches"] = followup.get("searches", [])
+    research_result["followup_errors"] = followup.get("errors", [])
+    gap_links = []
+    followup_papers = merged_papers[len(primary_papers):]
+    for index, paper in enumerate(followup_papers, len(primary_papers) + 1):
+        paper["reference"] = f"R{index}"
+    for gap in gaps:
+        ranked = rank_gap_method_candidates(gap, followup_papers, top_k=3)
+        candidates = [{
+            "reference": f"R{len(primary_papers) + item['paper_index']}",
+            "score": item["score"],
+            "matched_terms": item["matched_terms"],
+            "status": item["status"],
+        } for item in ranked]
+        gap_links.append({"gap_id": gap["gap_id"], "candidate_papers": candidates})
+    research_result["gap_method_links"] = gap_links
+    cross_field_candidates = discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k=5)
+    research_result["cross_field_candidates"] = cross_field_candidates
+    targeted_prior_art = search_transfer_prior_art(cross_field_candidates, gaps, max_candidates=3, per_source=3)
+    papers_before_prior_art = len(merged_papers)
+    merged_papers = deduplicate_papers(merged_papers + targeted_prior_art.get("papers", []))
+    new_prior_art_papers = merged_papers[papers_before_prior_art:]
+    for index, paper in enumerate(merged_papers, 1):
+        paper["reference"] = f"R{index}"
+    extra_full_text = fetch_open_access_full_text(new_prior_art_papers, max_papers=3)
+    extra_text_map = {item.get("reference"): item for item in extra_full_text if item.get("status") == "fetched"}
+    for paper in new_prior_art_papers:
+        item = extra_text_map.get(paper.get("reference"))
+        paper["full_text_status"] = "fetched" if item else next(
+            (entry.get("status") for entry in extra_full_text if entry.get("reference") == paper.get("reference")),
+            "not_attempted")
+        if item:
+            paper["full_text"] = item.get("text", "")
+            paper["full_text_source_url"] = item.get("source_url", "")
+    research_result["papers"] = merged_papers
+    research_result["targeted_prior_art_searches"] = targeted_prior_art.get("searches", [])
+    research_result["targeted_prior_art_errors"] = targeted_prior_art.get("errors", [])
+    research_result["full_text_fetch"].extend([
+        {key: value for key, value in item.items() if key != "text"} for item in extra_full_text
+    ])
+    prior_art_audit = audit_transfer_prior_art(cross_field_candidates, gaps, merged_papers)
+    research_result["transfer_prior_art_audit"] = prior_art_audit
+    retrieval_query = task + " " + " ".join(gap.get("statement", "") for gap in gaps)
+    research_result["retrieved_passages"] = retrieve_abstract_passages(retrieval_query, merged_papers)
+    research_context = (format_research_context(research_result) + "\n\n" + format_gap_research_context(gaps, gap_links) + "\n\n" + format_cross_field_context(cross_field_candidates) + "\n\n" + format_transfer_prior_art_context(prior_art_audit))
+    shared_evidence_context, shared_evidence_registry = build_shared_evidence_context(merged_papers, max_refs=12)
+    if shared_evidence_context:
+        research_context += "\n\n" + shared_evidence_context
     report = {
         "task": task,
         "research": research_result,
+        "shared_evidence_registry": shared_evidence_registry,
         "internet_tools": {"available": list(TOOL_CATALOG), "calls_used": 0, "max_calls": 12, "results": []},
         "started_at": datetime.now(timezone.utc).isoformat(),
         "models": models,
@@ -170,11 +292,50 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     }
 
     initial_roles = order_initial_agents(task, resolve_initial_agents(task))
-    pending = deque((role, None) for role in initial_roles)
+    # Reserve one call for synthesis and one for a compact recovery attempt.
+    agent_call_slots = max_calls - 2
+    scheduled_roles = initial_roles[:agent_call_slots]
+    deferred_roles = initial_roles[agent_call_slots:]
+    pending = deque((role, None) for role in scheduled_roles)
     queued = {role for role, _ in pending}
-    report["coordination"]["directly_addressed"] = [role for role, _ in pending]
+    report["coordination"]["directly_addressed"] = list(scheduled_roles)
+    report["coordination"]["scheduled_agents"] = list(scheduled_roles)
+    report["coordination"]["deferred_agents_due_to_budget"] = list(deferred_roles)
     turns_by_agent = {role: 0 for role in ROLES}
     calls_used = 0
+    inference_metrics = {
+        "requests_attempted": 0, "requests_succeeded": 0, "requests_failed": 0,
+        "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+        "latency_seconds_total": 0.0, "retry_count": 0, "calls": [],
+        "execution_mode": "serial_dependency_aware_queue", "max_concurrency": 1,
+    }
+
+    def record_inference(agent, result=None, error=None):
+        nonlocal calls_used
+        # Count every actual transport request, including bounded schema-repair calls.
+        attempts = max(1, int((result or {}).get("transport_attempts", 1) or 1))
+        inference_metrics["requests_attempted"] += attempts
+        calls_used += attempts
+        entry = {"agent": agent, "transport_attempts": attempts}
+        if error is not None:
+            inference_metrics["requests_failed"] += attempts
+            entry["error"] = str(error)[:300]
+        else:
+            inference_metrics["requests_succeeded"] += attempts
+            for key in ("prompt_tokens", "completion_tokens"):
+                value = (result or {}).get(key)
+                entry[key] = value
+                if isinstance(value, (int, float)):
+                    inference_metrics[key] += int(value)
+            entry["latency_seconds"] = (result or {}).get("latency_seconds")
+            entry["retry_count"] = int((result or {}).get("retry_count", 0) or 0)
+            entry["attempt_metrics"] = (result or {}).get("attempt_metrics", [])
+            inference_metrics["latency_seconds_total"] += float((result or {}).get("latency_seconds") or 0)
+            inference_metrics["retry_count"] += entry["retry_count"]
+        inference_metrics["total_tokens"] = inference_metrics["prompt_tokens"] + inference_metrics["completion_tokens"]
+        inference_metrics["calls"].append(entry)
+        return result
+
     followup_roles = set()
 
     # Reserve two requests for final synthesis plus one compact recovery attempt.
@@ -193,15 +354,39 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         for item in owned:
             item["status"] = "in_progress"
 
+        call_error = None
         try:
+            # A bounded completion floor reduces incomplete JSON at the old 500-token default.
+            agent_output_tokens = min(1200, max(900, max_tokens))
             result = run_agent_turn(
                 client, role, task, report["conversation"],
-                models.get(role, model), max_tokens, owned_tasks=owned, research_context=research_context,
+                models.get(role, model), agent_output_tokens, owned_tasks=owned, research_context=research_context,
+                max_repair_attempts=min(1, max(0, (max_calls - 2) - calls_used - 1)),
             )
             status = "ok"
         except Exception as exc:
+            call_error = exc
             result = {"message": f"{type(exc).__name__}: {exc}", "to": [], "tasks": [], "protocol_valid": False}
             status = "error"
+        record_inference(role, result if call_error is None else None, call_error)
+
+        if status == "ok" and not result.get("protocol_valid", False):
+            status = "error"
+            result["message"] = str(result.get("message", ""))[:1200] or "Agent returned malformed or truncated protocol JSON."
+            result["to"] = []
+            result["tasks"] = []
+            result["tool_calls"] = []
+            result["code_patch"] = ""
+            result["transfer_assessments"] = []
+        if status == "ok" and _is_repetitive_contribution(result.get("message", ""), report["conversation"]):
+            status = "error"
+            result["message"] = str(result.get("message", ""))[:1200]
+            result["quality_flags"] = ["repetitive_contribution_rejected"]
+            result["to"] = []
+            result["tasks"] = []
+            result["tool_calls"] = []
+            result["code_patch"] = ""
+            result["transfer_assessments"] = []
 
         if status == "ok" and not str(result.get("message", "")).strip():
             status = "error"
@@ -209,7 +394,6 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             result["to"] = []
             result["tasks"] = []
             result["tool_calls"] = []
-        calls_used += 1
         sequence = len(report["conversation"]) + 1
         tool_requests = result.get("tool_calls", []) if status == "ok" else []
         tool_requests = tool_requests[:2] if isinstance(tool_requests, list) else []
@@ -234,12 +418,22 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             "to": recipients if recipients else "conversation ended",
             "status": status,
             "text": result.get("message", ""),
+            "transfer_assessments": result.get("transfer_assessments", []),
             "protocol_valid": result.get("protocol_valid", False),
             "latency_seconds": result.get("latency_seconds"),
             "model": result.get("model", models.get(role, model)),
             "worked_task_ids": [item["id"] for item in owned],
             "requested_tools": [str(x.get("name", "unknown")) for x in tool_requests if isinstance(x, dict)],
+            "rejected_tool_calls": int(result.get("tool_call_rejections", 0) or 0),
+            "quality_flags": result.get("quality_flags", []),
+            "validation_errors": result.get("contract_errors", []),
         })
+
+        # One bounded, separately budget-counted retry for malformed structured output.
+        if status == "error" and result.get("protocol_valid") is False and turns_by_agent[role] < 2 and role not in queued:
+            pending.append((role, task_id))
+            queued.add(role)
+            followup_roles.add(role)
 
         # Stream each real agent contribution to the runner's stdout. The Telegram
         # workflow forwards these events to the originating mission topic.
@@ -252,6 +446,21 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             "to": recipients,
         }, ensure_ascii=False), flush=True)
 
+        rejected_tool_calls = int(result.get("tool_call_rejections", 0) or 0) if status == "ok" else 0
+        if rejected_tool_calls:
+            dispatch_error = {
+                "error": "Tool request rejected before execution: provide a registered tool name from the advertised catalog and an object-valued arguments field. No internet call was consumed.",
+                "rejected_requests": rejected_tool_calls,
+                "available_tools": list(TOOL_CATALOG),
+            }
+            report["conversation"].append({
+                "sequence": len(report["conversation"]) + 1,
+                "from": "internet_tool:dispatch",
+                "to": [role],
+                "status": "tool_result",
+                "text": json.dumps(dispatch_error, ensure_ascii=False)[:4000],
+                "protocol_valid": True,
+            })
         for requested in tool_requests:
             if report["internet_tools"]["calls_used"] >= report["internet_tools"]["max_calls"]:
                 tool_name = str(requested.get("name", "unknown")) if isinstance(requested, dict) else "invalid"
@@ -274,7 +483,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                 "protocol_valid": True,
             })
 
-        if tool_requests and role not in queued and turns_by_agent[role] < 2:
+        if (tool_requests or rejected_tool_calls) and role not in queued and turns_by_agent[role] < 2:
             pending.append((role, task_id))
             queued.add(role)
             followup_roles.add(role)
@@ -329,36 +538,41 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                 "status": "ok",
                 **run_coordinator(
                     client, task, report["conversation"], synthesis_model,
-                    max_tokens=4096, task_board=report["task_board"],
-                    research_context=research_context, reasoning_budget=768,
+                    # Final synthesis receives its own compact, larger completion window.
+                    max_tokens=min(1600, max(1200, max_tokens * 2)), task_board=report["task_board"],
+                    research_context=research_context,
+                    reasoning_budget=min(512, max(128, min(1600, max(1200, max_tokens * 2)) // 4)),
+                    internet_tool_usage=report["internet_tools"],
                 ),
                 "synthesis_mode": "nvidia",
             }
+            record_inference("integration_synthesizer", final)
         except Exception as first_error:
-            calls_used += 1
+            record_inference("integration_synthesizer", error=first_error)
             if calls_used < max_calls:
                 try:
                     final = {
                         "status": "ok",
                         **run_coordinator(
                             client, task, report["conversation"], synthesis_model,
-                            max_tokens=3072, task_board=report["task_board"],
-                            research_context=research_context, reasoning_budget=384,
-                            recovery=True,
+                            max_tokens=min(1200, max(900, max_tokens)),
+                            task_board=report["task_board"],
+                            research_context=research_context,
+                            reasoning_budget=min(384, max(128, min(1200, max(900, max_tokens)) // 4)),
+                            recovery=True, internet_tool_usage=report["internet_tools"],
                         ),
                         "synthesis_mode": "nvidia_recovery",
                         "first_attempt_error": str(first_error)[:400],
                     }
+                    record_inference("integration_synthesizer", final)
                 except Exception as second_error:
+                    record_inference("integration_synthesizer", error=second_error)
                     final = {
                         "status": "ok",
                         "text": build_deterministic_synthesis(task, report["conversation"], second_error),
                         "synthesis_mode": "evidence_preserving_fallback",
                         "synthesis_warning": str(second_error)[:500],
                     }
-                    calls_used += 1
-                else:
-                    calls_used += 1
             else:
                 final = {
                     "status": "ok",
@@ -366,12 +580,20 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
                     "synthesis_mode": "evidence_preserving_fallback",
                     "synthesis_warning": str(first_error)[:500],
                 }
-        else:
-            calls_used += 1
-
+    if isinstance(final, dict) and final.get("status") == "ok":
+        final["text"] = append_verbatim_source_excerpts(final.get("text", ""), report["research"].get("papers", []))
     report["final_summary"] = final
+    enforce_evidence_first_summary(report)
+    report["inference_metrics"] = inference_metrics
+    # Populate authoritative call counters before quality diagnostics consume them.
+    report["calls_attempted"] = inference_metrics["requests_attempted"]
+    report["call_accounting"] = {
+        "loop_counter": calls_used,
+        "transport_requests_attempted": inference_metrics["requests_attempted"],
+        "matches": calls_used == inference_metrics["requests_attempted"],
+        "hard_limit": max_calls,
+    }
     report["quality_diagnostics"] = evaluate_report(report)
-    report["calls_attempted"] = calls_used
     report["duration_seconds"] = round(time.perf_counter() - started, 3)
     report["finished_at"] = datetime.now(timezone.utc).isoformat()
     os.makedirs("runs", exist_ok=True)

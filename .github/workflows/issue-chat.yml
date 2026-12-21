@@ -37,9 +37,9 @@ jobs:
               `${c.user.login}: ${c.body}`
             ).join('\n\n');
             const rawCurrent = context.payload.comment.body.replace(/^@arena\s*/i, '').trim();
-            const budgetMatch = rawCurrent.match(/^\[calls=(6|10|12|16|50)\]\s*/i);
-            const maxCalls = budgetMatch ? budgetMatch[1] : '50';
-            const current = rawCurrent.replace(/^\[calls=(6|10|12|16|50)\]\s*/i, '').trim();
+            const budgetMatch = rawCurrent.match(/^\[calls=(6|10|12|16)\]\s*/i);
+            const maxCalls = budgetMatch ? budgetMatch[1] : '12';
+            const current = rawCurrent.replace(/^\[calls=(6|10|12|16)\]\s*/i, '').trim();
             fs.writeFileSync('arena_max_calls.txt', maxCalls, 'utf8');
             const prompt = [
               'You are responding to the newest user mission in an ongoing engineering-team chat.',

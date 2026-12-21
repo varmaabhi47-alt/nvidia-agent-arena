@@ -20,6 +20,8 @@ class NvidiaClient:
                       {"role": "user", "content": user}],
             max_tokens=max_tokens,
             temperature=temperature,
+            response_format=({"type": "json_object"}
+                             if "Return ONLY compact valid JSON" in system else None),
             extra_body={"reasoning_budget": reasoning_budget},
         )
         choice = response.choices[0] if getattr(response, "choices", None) else None
