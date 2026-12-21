@@ -150,7 +150,9 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         "For mechanism_engineer, assess every supplied cross-field candidate. "
         "For other roles, return zero or one assessment. "
         "Never invent sources, excerpts, equations, test results, implementation or consensus. "
-        "Use exact [R#] citations and quote only exact supplied excerpts. Label abstract-only evidence. "
+        "Use exact [R#] citations. For every paper-based factual claim, add a separate line " 
+        'Evidence [R#]: "exact consecutive words copied from the shared evidence registry". '
+        "Quote only exact supplied excerpts of 8-120 words and label abstract-only evidence. "
         "A cross-field transfer is a hypothesis, not a discovery. Explain the causal mechanism, "
         "assumptions, variables, governing equations, derivation, dimensional consistency, "
         "boundary conditions, target constraints, predicted effect, falsification test, failure "
