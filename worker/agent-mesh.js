@@ -297,12 +297,7 @@ export async function handleAgentInternal(request,env,url) {
     const agentStatus=body.status==="error"?"error":"ok";
     const content=rawContent || (agentStatus==="error"?"Agent turn failed without a response payload.":"");
     const recipients=Array.isArray(body.to)?[...new Set(body.to.map(x=>String(x).toLowerCase()).filter(x=>AGENT_IDS.includes(x)&&x!==from))].slice(0,12):[];
-    if(!/^[0-9a-f-]{36}$/i.test(jobId)||!new RegExp("^"+jobId.replace(/[.*+?^${}()|[\\]\\\\]/g,"\\\\    if(!/^[0-9a-f-]{36}$/i.test(jobId)||!AGENT_IDS.includes(from)||!content||content.length>3200) return json({error:"Invalid agent event"},400);
-    const job=await env.DB.prepare("SELECT chat_id,status FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
-    if(!job||job.status!=="running") return json({error:"Job not active"},404);
-    const now=Date.now();
-    await env.DB.prepare("INSERT INTO agent_messages(message_id,job_id,from_agent,to_agent,message_type,content,created_at,delivery_status) VALUES(?,?,?,NULL,'agent_contribution',?,?,?)")
-      .bind(crypto.randomUUID(),jobId,from,content,now,agentStatus==="error"?"agent_error":"stored").run();")+":[0-9]{1,8}$","i").test(eventId)||!AGENT_IDS.includes(from)||!content||content.length>3200) return json({error:"Invalid agent event"},400);
+    if(!/^[0-9a-f-]{36}$/i.test(jobId)||!eventId.startsWith(jobId+":")||! /^[0-9]{1,8}$/.test(eventId.slice(jobId.length+1))||!AGENT_IDS.includes(from)||!content||content.length>3200) return json({error:"Invalid agent event"},400);
     const job=await env.DB.prepare("SELECT chat_id,status FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
     if(!job||job.status!=="running") return json({error:"Job not active"},404);
     const now=Date.now();
