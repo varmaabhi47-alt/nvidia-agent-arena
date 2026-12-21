@@ -104,19 +104,32 @@ def _extract_json_object(raw):
 
 
 def normalize_tool_request(value):
-    """Normalize common JSON tool-call shapes to the Arena's strict internal schema."""
+    """Normalize common model/tool-call envelopes to the Arena's strict internal schema."""
     if not isinstance(value, dict):
         return None
-    nested = value.get("function") if isinstance(value.get("function"), dict) else {}
-    name = value.get("name") or value.get("tool_name") or value.get("tool") or nested.get("name")
+
+    # Models vary between OpenAI function calls, compact tool/args objects, and
+    # wrappers that place the actual call under tool_call or function.
+    envelope = value.get("tool_call") if isinstance(value.get("tool_call"), dict) else value
+    nested = envelope.get("function") if isinstance(envelope.get("function"), dict) else {}
+    name = (
+        envelope.get("name") or envelope.get("tool_name") or envelope.get("tool")
+        or nested.get("name")
+    )
     if isinstance(name, dict):
-        name = name.get("name")
+        name = name.get("name") or name.get("tool_name")
     name = str(name or "").strip()
     if name not in TOOL_CATALOG:
         return None
-    args = value.get("arguments")
-    if args is None:
-        args = value.get("input", value.get("parameters", nested.get("arguments", {})))
+
+    args = None
+    for candidate in (
+        envelope.get("arguments"), envelope.get("args"), envelope.get("input"),
+        envelope.get("parameters"), nested.get("arguments"), nested.get("args"),
+    ):
+        if candidate is not None:
+            args = candidate
+            break
     if isinstance(args, str):
         try:
             args = json.loads(args)
