@@ -36,7 +36,11 @@ jobs:
             const history = comments.filter(c => c.id !== context.payload.comment.id).slice(-25).map(c =>
               `${c.user.login}: ${c.body}`
             ).join('\n\n');
-            const current = context.payload.comment.body.replace(/^@arena\s*/i, '').trim();
+            const rawCurrent = context.payload.comment.body.replace(/^@arena\\s*/i, '').trim();
+            const budgetMatch = rawCurrent.match(/^\\[calls=(6|10|12|16|50)\\]\\s*/i);
+            const maxCalls = budgetMatch ? budgetMatch[1] : '50';
+            const current = rawCurrent.replace(/^\\[calls=(6|10|12|16|50)\\]\\s*/i, '').trim();
+            fs.writeFileSync('arena_max_calls.txt', maxCalls, 'utf8');
             const prompt = [
               'You are responding to the newest user mission in an ongoing engineering-team chat.',
               'Use the issue history below as shared context. Treat prior agent replies as the organization transcript.',
@@ -57,7 +61,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           python -m arena.cli selftest
-          python -m arena.cli run "$(cat arena_task.txt)" --auto-model --max-calls 50 --max-tokens 500
+          python -m arena.cli run "$(cat arena_task.txt)" --auto-model --max-calls "$(cat arena_max_calls.txt)" --max-tokens 500
       - name: Upload mission report for isolated verification
         if: always() && hashFiles('runs/*.json') != ''
         uses: actions/upload-artifact@v4
