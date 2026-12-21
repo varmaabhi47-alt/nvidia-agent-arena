@@ -1,6 +1,6 @@
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
-from .research import format_research_context
+from .research import format_research_context, retrieve_abstract_passages
 from .evidence import audit_citation_evidence
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
@@ -56,9 +56,26 @@ def test_verbatim_citation_evidence_audit():
     assert not audit["passed"] and audit["invalid_excerpts"]
 
 
+
+def test_ranked_abstract_passage_retrieval():
+    papers = [
+        {"title": "A", "abstract": "Neural retrieval improves document ranking. This paper studies image compression methods."},
+        {"title": "B", "abstract": "Retrieval systems use sparse indexing for document search."},
+    ]
+    passages = retrieve_abstract_passages("neural retrieval document ranking", papers)
+    assert passages
+    assert passages[0]["reference"] == "R1"
+    assert passages[0]["passage_id"].startswith("R1-P")
+    assert "retrieval" in passages[0]["text"].lower()
+    assert all(item["evidence_level"] == "abstract_only" for item in passages)
+    context = format_research_context({"papers": papers, "retrieved_passages": passages})
+    assert "Retrieved abstract passages" in context and "[R1-P1]" in context
+
+
 def run_tests():
     test_nvidia_client_single_budgeted_call()
     test_verbatim_citation_evidence_audit()
+    test_ranked_abstract_passage_retrieval()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -150,6 +167,7 @@ def run_tests():
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
     print("PASS: cited paper excerpts must match retrieved abstract text exactly")
+    print("PASS: ranked abstract passage retrieval is deterministic and source-linked")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
     print("PASS: full specialist swarm starts by default with reserved synthesis recovery")
