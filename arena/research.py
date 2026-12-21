@@ -101,7 +101,8 @@ _QUERY_STOP = STOP | {
 
 def build_research_query(task):
     """Extract a compact domain query instead of searching the mission wrapper/title."""
-    value = str(task or "")
+    full_value = str(task or "")
+    value = full_value
     match = re.search(
         r"Core research question(.*?)(?:Required investigation|Required deliverables|Acceptance rule:|Priority:)",
         value, re.I | re.S,
@@ -112,7 +113,12 @@ def build_research_query(task):
         value = re.sub(r"(?is)^.*?Mission:\s*", "", value, count=1)
     value = re.sub(r"(?i)NVIDIA Agent Arena|Research Mission|Core research question", " ", value)
     value = re.sub(r"[-*•]", " ", value)
-    terms = []
+    priority_terms = [
+        term for term in ("multi-agent", "fault-tolerance", "orchestration", "distributed",
+                          "leases", "fencing", "event-sourcing", "idempotency", "durable", "recovery")
+        if re.search(r"\\b" + re.escape(term) + r"\\b", full_value.lower())
+    ]
+    terms = list(priority_terms)
     for token in re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", value.lower()):
         if token not in _QUERY_STOP and token not in terms:
             terms.append(token)
