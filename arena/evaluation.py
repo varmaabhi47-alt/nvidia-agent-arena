@@ -71,6 +71,48 @@ def audit_transfer_assessments(report):
             "scope": "structural completeness and reference-presence check; not semantic mechanism verification"}
 
 
+def audit_synthesis_claims(report):
+    """Flag unsupported author-year references, ungrounded URLs, and a known sigma/p-value error."""
+    final = report.get("final_summary", {})
+    content = str(final.get("text", "")) if isinstance(final, dict) else ""
+    papers = report.get("research", {}).get("papers", [])
+    known_author_year = {
+        (str(author).casefold(), str(paper.get("year")))
+        for paper in papers for author in (paper.get("authors") or [])
+        if author and paper.get("year")
+    }
+    named = re.findall(
+        r"\b([A-Z][A-Za-z'’-]+(?:\s+[A-Z][A-Za-z'’-]+){0,2}(?:\s+et\s+al\.)?)\s*\(\s*((?:19|20)\d{2})\s*\)",
+        content
+    )
+    unverified = [
+        f"{author} ({year})" for author, year in named
+        if (author.casefold(), year) not in known_author_year
+        and not (author.casefold().endswith(" et al.") and
+                 (author.casefold()[:-7], year) in known_author_year)
+    ]
+    known_urls = {str(p.get("url", "")).rstrip(".,)") for p in papers if p.get("url")}
+    urls = re.findall(r"https?://[^\s)\]>]+", content)
+    unverified_urls = [url for url in urls if url.rstrip(".,)") not in known_urls]
+    has_five_sigma = bool(re.search(r"five[- ]sigma|5\s*σ|5\s*sigma", content, re.I))
+    has_loose_p = bool(re.search(r"p\s*(?:<|≤|less than)\s*0?\.0?1\b", content, re.I))
+    sigma_mismatch = has_five_sigma and has_loose_p
+    tool_calls = int(report.get("internet_tools", {}).get("calls_used", 0) or 0)
+    unsupported_search_claim = tool_calls == 0 and bool(re.search(
+        r"\b(?:we|agents?)\s+(?:searched|search|queried)|targeted\s+(?:web|arxiv|semantic scholar).*search|searches?\s+(?:were|was)\s+performed",
+        content, re.I
+    ))
+    return {
+        "bibliography_passed": not unverified and not unverified_urls,
+        "unverified_author_year_claims": unverified,
+        "unverified_urls": unverified_urls,
+        "statistical_threshold_passed": not sigma_mismatch,
+        "five_sigma_and_p_below_0_01_conflated": sigma_mismatch,
+        "internet_search_claim_passed": not unsupported_search_claim,
+        "claims_live_search_without_tool_calls": unsupported_search_claim,
+    }
+
+
 def evaluate_report(report):
     conversation = report.get("conversation", [])
     agent_messages = [
@@ -174,6 +216,21 @@ def evaluate_report(report):
         "valid_excerpts": evidence_audit["valid_excerpts"],
         "missing_excerpts": evidence_audit["missing_excerpts"],
         "invalid_excerpts": evidence_audit["invalid_excerpts"],
+    }
+    synthesis_audit = audit_synthesis_claims(report)
+    checks["synthesis_bibliography_grounding"] = {
+        "passed": synthesis_audit["bibliography_passed"],
+        "unverified_author_year_claims": synthesis_audit["unverified_author_year_claims"],
+        "unverified_urls": synthesis_audit["unverified_urls"],
+    }
+    checks["statistical_threshold_consistency"] = {
+        "passed": synthesis_audit["statistical_threshold_passed"],
+        "five_sigma_and_p_below_0_01_conflated": synthesis_audit["five_sigma_and_p_below_0_01_conflated"],
+    }
+    checks["internet_search_claim_integrity"] = {
+        "passed": synthesis_audit["internet_search_claim_passed"],
+        "calls_used": int(report.get("internet_tools", {}).get("calls_used", 0) or 0),
+        "claims_live_search_without_tool_calls": synthesis_audit["claims_live_search_without_tool_calls"],
     }
     failed = [name for name, result in checks.items() if not result["passed"]]
     return {
