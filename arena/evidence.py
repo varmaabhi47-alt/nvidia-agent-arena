@@ -42,7 +42,8 @@ def audit_citation_evidence(report):
             paper = sources.get(ref)
             abstract = _normalize((paper or {}).get("abstract", ""))
             normalized_excerpt = _normalize(excerpt)
-            valid = bool(paper and normalized_excerpt and normalized_excerpt in abstract)
+            word_count = len(re.findall(r"\b[\w'-]+\b", excerpt))
+            valid = bool(paper and normalized_excerpt and normalized_excerpt in abstract and 8 <= word_count <= 120)
             record = {
                 "author": author,
                 "reference": ref,
