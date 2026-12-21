@@ -3,7 +3,7 @@ from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
 from .research import (format_research_context, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
 from .evidence import audit_citation_evidence
-from .evaluation import audit_metric_claims, evaluate_report
+from .evaluation import audit_metric_claims, audit_transfer_assessments, evaluate_report
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
 from .client import NvidiaClient
@@ -167,6 +167,36 @@ def test_transfer_prior_art_screen():
     assert clean[0]["scope"] == "retrieved_corpus_only_not_exhaustive"
 
 
+
+
+def test_mechanism_transfer_assessment_gate():
+    candidate = {"gap_id": "G1", "source_reference": "R1", "method_reference": "R2"}
+    report = {"research": {"cross_field_candidates": [candidate]}, "conversation": []}
+    audit = audit_transfer_assessments(report)
+    assert not audit["passed"] and audit["missing_or_incomplete"][0]["missing_fields"] == ["structured_assessment_missing"]
+    assessment = {
+        "gap_id": "G1", "method_reference": "R2",
+        "mechanism": "Sensor fusion weights independent noisy measurements to reduce variance.",
+        "assumptions": ["Errors are not perfectly correlated."],
+        "target_domain_constraints": ["Clinical measurements have different noise distributions."],
+        "predicted_effect": "Lower variance in the target estimate.",
+        "falsification_test": "Compare fused and baseline estimates on a held-out cohort.",
+        "failure_criteria": "No improvement or worse calibration than baseline.",
+        "prior_art_status": "possible_prior_art_found_in_retrieved_corpus",
+        "evidence_refs": ["R1", "R2"], "confidence": "low",
+    }
+    report["conversation"] = [{"from": "mechanism_engineer", "transfer_assessments": [assessment]}]
+    audit = audit_transfer_assessments(report)
+    assert audit["passed"] and audit["assessed_count"] == 1
+    assessment["failure_criteria"] = ""
+    audit = audit_transfer_assessments(report)
+    assert not audit["passed"] and "failure_criteria" in audit["missing_or_incomplete"][0]["missing_fields"]
+    assessment["failure_criteria"] = "No improvement over baseline."
+    assessment["evidence_refs"] = ["R1"]
+    audit = audit_transfer_assessments(report)
+    assert not audit["passed"] and "evidence_refs_must_include_source_and_method" in audit["missing_or_incomplete"][0]["missing_fields"]
+
+
 def test_quality_benchmark_fixture():
     with open("eval/quality_benchmark.jsonl", encoding="utf-8") as handle:
         cases = [json.loads(line) for line in handle if line.strip()]
@@ -200,6 +230,7 @@ def run_tests():
     test_gap_driven_research_planning()
     test_cross_field_transfer_triage()
     test_transfer_prior_art_screen()
+    test_mechanism_transfer_assessment_gate()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -301,6 +332,7 @@ def run_tests():
     print("PASS: report quality gates detect missing agent contributions and unqualified metric claims")
     print("PASS: six-case JSONL report quality benchmark fixture parses")
     print("PASS: explicit abstract gaps generate bounded targeted follow-up candidates")
+    print("PASS: cross-field transfer assessments require mechanisms, assumptions, falsifiable tests and source references")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
     print("PASS: full specialist swarm starts by default with reserved synthesis recovery")
