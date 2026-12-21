@@ -116,7 +116,7 @@ def build_research_query(task):
     priority_terms = [
         term for term in ("multi-agent", "fault-tolerance", "orchestration", "distributed",
                           "leases", "fencing", "event-sourcing", "idempotency", "durable", "recovery")
-        if re.search(r"\\b" + re.escape(term) + r"\\b", full_value.lower())
+        if re.search(r"\b" + re.escape(term) + r"\b", full_value.lower())
     ]
     terms = list(priority_terms)
     for token in re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", value.lower()):
