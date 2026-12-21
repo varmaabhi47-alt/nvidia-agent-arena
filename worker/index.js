@@ -107,6 +107,18 @@ async function telegramInternal(request, env, url) {
     return json({ error: "Unauthorized" }, 401);
   }
   if (!env.DB) return json({ error: "D1 is not configured." }, 503);
+  if (request.method === "POST" && url.pathname === "/internal/telegram/register") {
+    if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Telegram bot token and webhook secret are required." }, 503);
+    const webhookUrl = new URL("/telegram/webhook", url.origin).toString();
+    const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/setWebhook", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: webhookUrl, secret_token: env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ["message"], drop_pending_updates: false })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) return json({ error: "Telegram rejected webhook registration.", details: result.description || response.status }, 502);
+    return json({ ok: true, webhook: webhookUrl, description: result.description || "Webhook registered." });
+  }
   if (request.method === "GET" && url.pathname === "/internal/telegram/next") {
     const row = await env.DB.prepare("SELECT job_id, task FROM telegram_jobs WHERE status='queued' ORDER BY created_at ASC LIMIT 1").first();
     if (!row) return json({ job_id: null });
