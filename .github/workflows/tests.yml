@@ -72,3 +72,27 @@ jobs:
           path: runs/*.json
           if-no-files-found: ignore
           retention-days: 7
+
+  sandbox-verify:
+    needs: live-arena
+    if: needs.live-arena.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nvidia-agent-arena-transcript
+          path: runs
+      - name: Verify proposed patch in isolated container
+        run: python -m arena.sandbox "runs/arena-*.json"
+      - name: Upload sandbox verification result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nvidia-agent-arena-sandbox-verification
+          path: runs/sandbox-verification.json
+          if-no-files-found: ignore
+          retention-days: 7
