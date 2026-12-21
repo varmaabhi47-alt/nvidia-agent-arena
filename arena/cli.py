@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import sys
 from .config import load_config
@@ -64,6 +65,7 @@ def main():
     else:
         print("No additional work packages were proposed.")
     print("\nCalls attempted:", report["calls_attempted"])
+    print("Inference metrics:", json.dumps(report.get("inference_metrics", {}), ensure_ascii=False))
     print("Duration:", report["duration_seconds"], "seconds")
     print("Conversation ended:", report["coordination"]["stop_reason"])
     print("Full transcript/report:", report["report_file"])
