@@ -5,9 +5,9 @@ from collections import deque
 from datetime import datetime, timezone
 from .agents import ROLES, run_agent_turn, run_coordinator
 
-def execute(client, task, models, max_calls=12, max_tokens=500):
-    if max_calls not in (6, 10, 12, 16):
-        raise ValueError("max_calls must be 6, 10, 12 or 16")
+def execute(client, task, models, max_calls=50, max_tokens=500):
+    if max_calls not in (6, 10, 12, 16, 50, 100, 200, 500):
+        raise ValueError("max_calls must be one of 6, 10, 12, 16, 50, 100, 200 or 500")
     started = time.perf_counter()
     model = models.get("researcher") or next(iter(models.values()))
     report = {
@@ -28,8 +28,6 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
     while pending and calls_used < max_calls - 1:
         role = pending.popleft()
         queued.discard(role)
-        if turns_by_agent[role] >= 3:
-            continue
         turns_by_agent[role] += 1
         try:
             result = run_agent_turn(client, role, task, report["conversation"], models.get(role, model), max_tokens)
@@ -53,7 +51,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             "model": result.get("model", models.get(role, model)),
         })
         for recipient in recipients:
-            if turns_by_agent[recipient] < 3 and recipient not in queued:
+            if recipient not in queued:
                 pending.append(recipient)
                 queued.add(recipient)
 
