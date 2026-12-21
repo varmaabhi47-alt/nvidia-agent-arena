@@ -431,6 +431,21 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             "to": recipients,
         }, ensure_ascii=False), flush=True)
 
+        rejected_tool_calls = int(result.get("tool_call_rejections", 0) or 0) if status == "ok" else 0
+        if rejected_tool_calls:
+            dispatch_error = {
+                "error": "Tool request rejected before execution: provide a registered tool name from the advertised catalog and an object-valued arguments field. No internet call was consumed.",
+                "rejected_requests": rejected_tool_calls,
+                "available_tools": list(TOOL_CATALOG),
+            }
+            report["conversation"].append({
+                "sequence": len(report["conversation"]) + 1,
+                "from": "internet_tool:dispatch",
+                "to": [role],
+                "status": "tool_result",
+                "text": json.dumps(dispatch_error, ensure_ascii=False)[:4000],
+                "protocol_valid": True,
+            })
         for requested in tool_requests:
             if report["internet_tools"]["calls_used"] >= report["internet_tools"]["max_calls"]:
                 tool_name = str(requested.get("name", "unknown")) if isinstance(requested, dict) else "invalid"
@@ -453,7 +468,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
                 "protocol_valid": True,
             })
 
-        if tool_requests and role not in queued and turns_by_agent[role] < 2:
+        if (tool_requests or rejected_tool_calls) and role not in queued and turns_by_agent[role] < 2:
             pending.append((role, task_id))
             queued.add(role)
             followup_roles.add(role)
