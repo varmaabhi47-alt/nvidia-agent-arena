@@ -633,7 +633,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                 record_inference("integration_synthesizer_section_" + str(index), section)
                 chunk_summaries.append({
                     "sequence": index,
-                    "from": "integration_synthesizer_section_" + str(index),
+                    "from": "integration_synthesizer",
                     "to": "final integration",
                     "status": "ok",
                     "text": str(section.get("text", ""))[:5000],
