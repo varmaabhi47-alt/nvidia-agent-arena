@@ -44,7 +44,7 @@ jobs:
           else:
               value = "false"
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("has_job=" + value + "\\n")
+              output.write("has_job=" + value + "\n")
           PY
       - name: Install dependencies
         if: steps.claim.outputs.has_job == 'true'
@@ -89,18 +89,18 @@ jobs:
                       report = json.load(handle)
                   summary = report.get("final_summary", {}).get("text") or report.get("final_summary", {}).get("error") or "No final synthesis was produced."
                   papers = report.get("research", {}).get("papers", [])[:4]
-                  refs = "\\n\\nResearch leads:\\n" + "\\n".join(
+                  refs = "\n\nResearch leads:\n" + "\n".join(
                       "[R%d] %s — %s" % (i + 1, p.get("title", "Untitled"), p.get("url", ""))
                       for i, p in enumerate(papers)
                   ) if papers else ""
                   diagnostics = report.get("quality_diagnostics", {})
-                  checks = "\\n\\nProcess checks: %s/%s passed. NVIDIA calls: %s." % (
+                  checks = "\n\nProcess checks: %s/%s passed. NVIDIA calls: %s." % (
                       diagnostics.get("passed", "?"), diagnostics.get("total", "?"),
                       report.get("calls_attempted", "?")
                   )
                   answer = summary + refs + checks
                   if report.get("code_change_proposals"):
-                      answer += "\\n\\nA code patch was proposed but not applied automatically."
+                      answer += "\n\nA code patch was proposed but not applied automatically."
               send({"job_id": job_id, "text": answer[:3900]})
           except Exception:
               send({
