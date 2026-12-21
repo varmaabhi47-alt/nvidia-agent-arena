@@ -323,7 +323,7 @@ def fetch_github_file(args):
         raise ValueError("Provide a public owner/repository and a safe file path.")
     url = "https://raw.githubusercontent.com/" + repo + "/" + urllib.parse.quote(branch, safe="") + "/" + urllib.parse.quote(path, safe="/")
     raw, final_url = _get(url, max_bytes=500_000)
-    return {"repo": repo, "path": path, "url": final_url, "content": raw.decode("utf-8", "replace").replace("\\x00", "")[:18000], "truncated": len(raw) > 18000}
+    return {"repo": repo, "path": path, "url": final_url, "content": raw.decode("utf-8", "replace")[:18000], "truncated": len(raw) > 18000}
 
 def search_github_issues(args):
     query = _query(args)
