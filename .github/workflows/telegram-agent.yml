@@ -125,7 +125,7 @@ jobs:
           try:
               process = subprocess.Popen(
                   [sys.executable, "-m", "arena.cli", "run", task,
-                   "--auto-model", "--max-calls", "16", "--max-tokens", "1800"],
+                   "--auto-model", "--max-calls", "16", "--max-tokens", "700", "--client-backend", "pydantic_ai"],
                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
               )
               for line in process.stdout:
