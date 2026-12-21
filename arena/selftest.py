@@ -70,7 +70,7 @@ def run_tests():
     print("PASS: 50-call default and extended 100/200/500 ceilings")
     print("PASS: bounded public-paper retrieval module and source-context formatting")
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
-    print("PASS: offline self-test (no NVIDIA API calls)")
+    print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")\n    print("PASS: offline self-test (no NVIDIA API calls)")
 
 
 if __name__ == "__main__":
