@@ -66,7 +66,7 @@ async function telegramWebhook(request, env) {
     try { await telegramSend(env, message.chat.id, "Telegram is authenticated, but the Arena bridge is not fully configured yet."); } catch {}
     return json({ ok: true });
   }
-  if (text === "/start" || text === "/help") {
+  if (/^\/(?:start|help)(?:@\w+)?$/i.test(text.trim())) {
     try {
       await telegramSend(env, message.chat.id,
         "NVIDIA Agent Arena is connected. Send a task to start a mission.\n\nUse @team for the full specialist team, or @red_team / @engineering to target specialists. Ordinary messages go to Mission Commander.\n\nMissions are queued one at a time. Current implementation uses a 16-call ceiling.");
