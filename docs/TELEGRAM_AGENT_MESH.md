@@ -1,6 +1,6 @@
 # Telegram Agent Mesh setup
 
-The mesh gives each of the 13 existing Arena roles its own Telegram bot identity. Agent-to-agent coordination remains internal to the Arena run: the Python orchestrator selects recipients and places their contributions in the shared transcript; the Worker stores each directed message in D1. Telegram is the user-facing mirror, not the agent transport.
+The mesh gives each of the 13 existing Arena roles its own Telegram bot identity. Plain DMs are persistent one-to-one specialist chats stored in D1. `/mission <task>` starts a full multi-agent mission. During missions, agent-to-agent coordination remains in the Python orchestrator's shared transcript; the Worker stores directed-message records in D1 and mirrors contributions to Telegram. Telegram is the user-facing interface, not the agent-to-agent transport.
 
 ## Create the 13 bots
 
@@ -45,7 +45,7 @@ Each bot uses `https://<worker-host>/telegram/agent/<role-slug>`. The endpoint c
 
 ## User experience and collaboration
 
-- DM any bot after pressing Start. That role becomes the initial specialist for the mission.
+- DM any bot after pressing Start for a persistent one-to-one chat with that specialist. Plain messages use one NVIDIA response and do not wake the full swarm. Use `/mission your task` to launch the full 13-agent Arena.
 - The normal Arena coordinator and specialist routing still run; agents can address one another through the existing `to` protocol.
 - Each contribution is persisted in `agent_messages` and mirrored by the sending agent's bot.
 - The final answer is delivered by the bot selected for the user's private chat.
@@ -53,4 +53,4 @@ Each bot uses `https://<worker-host>/telegram/agent/<role-slug>`. The endpoint c
 
 ## Cost and runtime
 
-No new paid service is introduced. The design uses the existing Cloudflare Worker/D1 and GitHub Actions. It is not an always-on agent process: GitHub Actions wakes for a queued message and exits after the mission. NVIDIA usage remains bounded by the existing workflow call cap.
+No new paid service is introduced. The design uses the existing Cloudflare Worker/D1 and GitHub Actions. Idle five-minute polling has been removed; incoming `/mission` messages dispatch the runner directly. It is not an always-on agent process: GitHub Actions wakes for a queued message and exits after the mission. A personal one-to-one reply uses one NVIDIA inference request. A `/mission` uses 12 calls by default and can be configured up to 16; no workflow option permits a higher mission cap. Each call defaults to 500 output tokens.
