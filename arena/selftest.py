@@ -312,8 +312,8 @@ def test_cross_field_transfer_triage():
     } for i in range(5)]
     crowded.append({
         "reference": "R7",
-        "title": "Robotics sensor control for clinical tumor detection",
-        "abstract": "Robotics sensor control methods address robust clinical tumor detection in small datasets."
+        "title": "Robotics sensor control autonomous systems for clinical tumor detection",
+        "abstract": "Robotics sensor control autonomous systems address robust clinical tumor detection in small datasets."
     })
     recovered = discover_cross_field_candidates(gaps, source, crowded, top_k=1)
     assert recovered and recovered[0]["method_reference"] == "R7"
