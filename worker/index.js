@@ -288,6 +288,7 @@ async function telegramWebhook(request, env) {
   if (!env.DB) return json({ error: "Cloudflare D1 binding DB is missing." }, 503);
   const now = Date.now();
   await env.DB.prepare("DELETE FROM telegram_jobs WHERE created_at < ? AND status IN ('completed','failed')").bind(now - 7 * 24 * 60 * 60 * 1000).run();
+  await env.DB.prepare("DELETE FROM agent_mission_checkpoint_history WHERE created_at < ?").bind(now - 7 * 24 * 60 * 60 * 1000).run();
   // Running jobs are reclaimed only after their renewable lease expires.
   // A stale worker is fenced by its old lease token and cannot commit progress.
   const active = await env.DB.prepare("SELECT job_id, status FROM telegram_jobs WHERE status IN ('queued','running') ORDER BY created_at ASC LIMIT 1").first();
