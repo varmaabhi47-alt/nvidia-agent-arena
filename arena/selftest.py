@@ -213,15 +213,15 @@ def test_engine_inference_telemetry():
 def test_arxiv_search_relaxes_once_when_strict_query_is_empty():
     from . import research
     empty_feed = b'<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
-    fallback_feed = b\'''<feed xmlns="http://www.w3.org/2005/Atom">
-      <entry>
-        <title>Neural retrieval for sparse documents</title>
-        <published>2024-01-01T00:00:00Z</published>
-        <summary>Neural retrieval improves sparse documents and robust search under vocabulary shift.</summary>
-        <author><name>Example Author</name></author>
-        <link rel="alternate" href="https://arxiv.org/abs/2401.00001"/>
-      </entry>
-    </feed>\'''
+    fallback_feed = (
+        b'<feed xmlns="http://www.w3.org/2005/Atom"><entry>'
+        b'<title>Neural retrieval for sparse documents</title>'
+        b'<published>2024-01-01T00:00:00Z</published>'
+        b'<summary>Neural retrieval improves sparse documents and robust search under vocabulary shift.</summary>'
+        b'<author><name>Example Author</name></author>'
+        b'<link rel="alternate" href="https://arxiv.org/abs/2401.00001"/>'
+        b'</entry></feed>'
+    )
     openalex_empty = json.dumps({"results": []}).encode()
     with patch.object(research, "_get", side_effect=[openalex_empty, empty_feed, fallback_feed]) as mocked:
         result = research.search_papers("neural retrieval sparse documents", per_source=2)
