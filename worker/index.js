@@ -54,7 +54,7 @@ async function telegramWebhook(request, env) {
   const text = message.text.trim();
   if (!text) return json({ ok: true });
   if (text === "/whoami") {
-    try { await telegramSend(env, message.chat.id, "Your Telegram user ID: " + userId + "\\nAdd this number to TELEGRAM_ALLOWED_USER_IDS in your Cloudflare Worker settings."); } catch {}
+    try { await telegramSend(env, message.chat.id, "Your Telegram user ID: " + userId + "\nAdd this number to TELEGRAM_ALLOWED_USER_IDS in your Cloudflare Worker settings."); } catch {}
     return json({ ok: true });
   }
   const allowed = (env.TELEGRAM_ALLOWED_USER_IDS || "").split(",").map(x => x.trim()).filter(Boolean);
@@ -69,7 +69,7 @@ async function telegramWebhook(request, env) {
   if (text === "/start" || text === "/help") {
     try {
       await telegramSend(env, message.chat.id,
-        "NVIDIA Agent Arena is connected. Send a task to start a mission.\\n\\nUse @team for the full specialist team, or @red_team / @engineering to target specialists. Ordinary messages go to Mission Commander.\\n\\nMissions are queued one at a time. Current implementation uses a 16-call ceiling.");
+        "NVIDIA Agent Arena is connected. Send a task to start a mission.\n\nUse @team for the full specialist team, or @red_team / @engineering to target specialists. Ordinary messages go to Mission Commander.\n\nMissions are queued one at a time. Current implementation uses a 16-call ceiling.");
     } catch {}
     return json({ ok: true });
   }
