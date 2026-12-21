@@ -133,7 +133,8 @@ def run_tests():
     test_verbatim_citation_evidence_audit()
     test_ranked_abstract_passage_retrieval()
     test_report_quality_gates()
-    test_quality_benchmark_fixture()\n    test_gap_driven_research_planning()
+    test_quality_benchmark_fixture()
+    test_gap_driven_research_planning()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
