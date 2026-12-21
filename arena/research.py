@@ -147,6 +147,117 @@ def retrieve_abstract_passages(task, papers, per_paper=3):
     return ranked
 
 
+
+_GAP_MARKERS = (
+    "limitation", "limitations", "future work", "further work", "remains unclear",
+    "remain unclear", "remains challenging", "remains a challenge", "open problem",
+    "not address", "does not address", "do not address", "cannot", "unable to",
+    "lack of", "limited by", "we leave", "left for future", "requires further",
+    "need to", "needs to", "however", "although", "despite",
+)
+_GAP_STOP = STOP | {
+    "however", "although", "despite", "future", "work", "limitation", "limitations",
+    "remain", "remains", "remained", "further", "study", "studies", "paper",
+    "authors", "present", "proposed", "approach", "method", "methods",
+}
+
+
+def extract_research_gaps(papers, max_gaps=3):
+    """Extract explicit abstract-level limitation sentences without model calls."""
+    gaps, seen = [], set()
+    for paper_index, paper in enumerate(papers or [], 1):
+        abstract = _clean(paper.get("abstract", ""), 1800)
+        for sentence in re.split(r"(?<=[.!?])\\s+", abstract):
+            lowered = sentence.lower()
+            if not any(marker in lowered for marker in _GAP_MARKERS):
+                continue
+            terms = [token for token in re.findall(r"[a-z][a-z0-9-]{2,}", lowered)
+                     if token not in _GAP_STOP]
+            if len(set(terms)) < 3:
+                continue
+            key = re.sub(r"[^a-z0-9]+", " ", lowered).strip()
+            if key in seen:
+                continue
+            seen.add(key)
+            gap_id = f"G{len(gaps) + 1}"
+            query_terms = list(dict.fromkeys(terms))[:10]
+            gaps.append({
+                "gap_id": gap_id,
+                "source_reference": f"R{paper_index}",
+                "source_title": _clean(paper.get("title"), 200),
+                "statement": _clean(sentence, 600),
+                "query": "methods addressing " + " ".join(query_terms),
+                "evidence_level": "abstract_only",
+                "status": "candidate_gap_not_validated",
+            })
+            if len(gaps) >= max(1, min(int(max_gaps), 5)):
+                return gaps
+    return gaps
+
+
+def rank_gap_method_candidates(gap, papers, top_k=3):
+    """Rank follow-up abstracts against one gap using deterministic token overlap."""
+    query_terms = set(_tokens(gap.get("statement", "") + " " + gap.get("query", "")))
+    ranked = []
+    for index, paper in enumerate(papers or [], 1):
+        terms = set(_tokens(paper.get("title", "") + " " + paper.get("abstract", "")))
+        overlap = query_terms & terms
+        if not overlap:
+            continue
+        score = len(overlap) / max(len(query_terms), 1)
+        score += 0.2 * len(overlap) / max(len(terms), 1)
+        ranked.append({
+            "paper_index": index,
+            "score": round(score, 4),
+            "matched_terms": sorted(overlap),
+            "status": "candidate_match_requires_human_or_agent_review",
+        })
+    ranked.sort(key=lambda item: (-item["score"], item["paper_index"]))
+    return ranked[:max(1, min(int(top_k), 5))]
+
+
+def search_gap_followups(gaps, per_source=2, max_gaps=3):
+    """Search public sources for method papers addressing at most three explicit gaps."""
+    searches, papers, errors = [], [], []
+    for gap in (gaps or [])[:max(1, min(int(max_gaps), 3))]:
+        query = _clean(gap.get("query", ""), 180)
+        result = search_papers(query, per_source=per_source)
+        searches.append({
+            "gap_id": gap.get("gap_id"),
+            "query": query,
+            "result_count": len(result.get("papers", [])),
+            "errors": result.get("errors", []),
+        })
+        errors.extend(result.get("errors", []))
+        for paper in result.get("papers", []):
+            item = dict(paper)
+            item["research_role"] = "gap_followup_candidate"
+            item["target_gap_id"] = gap.get("gap_id")
+            item["search_query"] = query
+            papers.append(item)
+    return {"searches": searches, "papers": papers, "errors": errors}
+
+
+def format_gap_research_context(gaps, links):
+    if not gaps:
+        return "No explicit abstract-level research gaps were detected; no gap follow-up searches were run."
+    lines = ["## Gap-driven follow-up research", "These are abstract-derived candidates, not validated limitations or proven solutions."]
+    for gap in gaps:
+        lines.extend([
+            f"- {gap['gap_id']} from [{gap['source_reference']}]: {gap['statement']}",
+            f"  Targeted query: {gap['query']}",
+        ])
+        matched = next((item for item in links if item.get("gap_id") == gap["gap_id"]), {})
+        candidates = matched.get("candidate_papers", [])
+        if candidates:
+            lines.append("  Candidate method papers: " + ", ".join(
+                f"[{item['reference']}] score={item['score']}" for item in candidates
+            ))
+        else:
+            lines.append("  Candidate method papers: none ranked above zero token overlap.")
+    return "\\n".join(lines)
+
+
 def format_research_context(result):
     papers = result.get("papers", [])
     if not papers:
