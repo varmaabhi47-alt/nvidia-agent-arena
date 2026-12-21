@@ -78,6 +78,12 @@ Every mission has a maximum of 12 agent-requested internet tool calls; each agen
 
 The agents do not receive arbitrary shell access, private account access, write permissions to external services, or permission to spend money. They can propose code and tests; the separate isolated execution and pull-request workflow is the next stage.
 
+### Mission quality diagnostics (zero additional inference)
+
+Every completed mission now receives deterministic process diagnostics in its JSON report. The checks cover agent response protocol, execution errors, whether cited [R#] references exist in the retrieved-paper list, task-package completeness, verification discipline, internet-tool limits, total inference-call limits, and final-summary availability.
+
+These are trace-integrity and process checks—not a semantic accuracy score and not proof that an agent's claims are true. They use no extra NVIDIA calls, paid APIs, or external evaluation service. The next step is a curated set of human-reviewed missions to benchmark actual answer quality before adopting a larger evaluation framework.
+
 ### The five-step engineering discipline
 
 The team is prompted to apply these steps in order when changing a design or process:
