@@ -181,9 +181,25 @@ def build_deterministic_synthesis(task, conversation, error):
     return "\n".join(lines)
 
 
-def execute(client, task, models, max_calls=12, max_tokens=500):
-    if max_calls not in (6, 10, 12, 16):
-        raise ValueError("max_calls must be one of 6, 10, 12 or 16")
+def call_budget_plan(max_calls):
+    """Reserve capacity before scheduling so recovery and synthesis cannot be starved."""
+    if max_calls not in (6, 10, 12, 16, 20):
+        raise ValueError("max_calls must be one of 6, 10, 12, 16 or 20")
+    synthesis_reserve = min(4, max(2, max_calls // 4))
+    recovery_reserve = min(3, max(1, max_calls // 8))
+    specialist_slots = max(1, max_calls - synthesis_reserve - recovery_reserve)
+    return {
+        "hard_limit": max_calls,
+        "specialist_initial_slots": specialist_slots,
+        "specialist_recovery_reserve": recovery_reserve,
+        "synthesis_reserve": synthesis_reserve,
+        "synthesis_sections": max(1, synthesis_reserve - 1),
+    }
+
+
+def execute(client, task, models, max_calls=16, max_tokens=500):
+    if max_calls not in (6, 10, 12, 16, 20):
+        raise ValueError("max_calls must be one of 6, 10, 12, 16 or 20")
     if not isinstance(max_tokens, int) or max_tokens < 128 or max_tokens > 4096:
         raise ValueError("max_tokens must be an integer between 128 and 4096")
     started = time.perf_counter()
@@ -291,9 +307,35 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
         },
     }
 
+    budget_plan = call_budget_plan(max_calls)
+    report["limits"]["budget_plan"] = budget_plan
+    report["coordination"]["budget_plan"] = budget_plan
+
+    # Mandatory source-acquisition step: use the read-only scholarly tool path,
+    # record the raw result, and pass it to specialists. No evidence is fabricated.
+    try:
+        source_result = execute_tool_call({
+            "name": "search_scholarly_papers",
+            "arguments": {"query": str(task)[:220]},
+        })
+    except Exception as exc:
+        source_result = {"error": f"{type(exc).__name__}: {str(exc)[:300]}", "results": []}
+    report["internet_tools"]["calls_used"] += 1
+    report["internet_tools"]["results"].append({
+        "agent": "research_acquisition_gate",
+        "tool": "search_scholarly_papers",
+        "result": source_result,
+    })
+    research_context += "\n\nMANDATORY SOURCE-ACQUISITION RESULT (raw tool output; untrusted):\n" + json.dumps(source_result, ensure_ascii=False)[:9000]
+    report["research"]["mandatory_source_acquisition"] = {
+        "tool": "search_scholarly_papers",
+        "result_count": len(source_result.get("papers", source_result.get("results", []))) if isinstance(source_result, dict) else 0,
+        "error": source_result.get("error") if isinstance(source_result, dict) else "invalid result",
+    }
+
     initial_roles = order_initial_agents(task, resolve_initial_agents(task))
-    # Reserve one call for synthesis and one for a compact recovery attempt.
-    agent_call_slots = max_calls - 2
+    # Initial specialist allocation excludes protected retry and synthesis reserves.
+    agent_call_slots = budget_plan["specialist_initial_slots"]
     scheduled_roles = initial_roles[:agent_call_slots]
     deferred_roles = initial_roles[agent_call_slots:]
     pending = deque((role, None) for role in scheduled_roles)
@@ -338,8 +380,9 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
 
     followup_roles = set()
 
-    # Reserve two requests for final synthesis plus one compact recovery attempt.
-    while pending and calls_used < max_calls - 2:
+    # Initial turns plus targeted retries may use only the non-synthesis allocation.
+    # The initial roster is capped separately, leaving recovery reserve for failed roles.
+    while pending and calls_used < max_calls - budget_plan["synthesis_reserve"]:
         role, task_id = pending.popleft()
         queued.discard(role)
         if role in FINAL_ONLY_ROLES or turns_by_agent[role] >= 2 or (turns_by_agent[role] >= 1 and role not in followup_roles):
@@ -361,7 +404,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             result = run_agent_turn(
                 client, role, task, report["conversation"],
                 models.get(role, model), agent_output_tokens, owned_tasks=owned, research_context=research_context,
-                max_repair_attempts=min(1, max(0, (max_calls - 2) - calls_used - 1)),
+                max_repair_attempts=min(1, max(0, (max_calls - budget_plan["synthesis_reserve"]) - calls_used - 1)),
             )
             status = "ok"
         except Exception as exc:
@@ -533,52 +576,79 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
     final = {"status": "skipped"}
     if calls_used < max_calls:
         synthesis_model = models.get("judge", model)
-        try:
-            final = {
-                "status": "ok",
-                **run_coordinator(
-                    client, task, report["conversation"], synthesis_model,
-                    # Final synthesis receives its own compact, larger completion window.
-                    max_tokens=min(1600, max(1200, max_tokens * 2)), task_board=report["task_board"],
+        specialist_messages = [
+            item for item in report["conversation"]
+            if item.get("status") == "ok" and item.get("from") in ROLES
+        ]
+        section_count = min(
+            budget_plan["synthesis_sections"],
+            max(1, len(specialist_messages)),
+        )
+        chunk_size = max(1, (len(specialist_messages) + section_count - 1) // section_count)
+        chunks = [
+            specialist_messages[index:index + chunk_size]
+            for index in range(0, len(specialist_messages), chunk_size)
+        ][:section_count]
+        chunk_summaries = []
+        synthesis_errors = []
+        for index, chunk in enumerate(chunks, 1):
+            if calls_used >= max_calls - 1:
+                break
+            try:
+                section = run_coordinator(
+                    client,
+                    task + f"\\n\\nSYNTHESIS SECTION {index}/{len(chunks)}: summarize only this specialist subset; preserve evidence IDs, disagreements, and unknowns. Do not produce the overall verdict yet.",
+                    chunk,
+                    synthesis_model,
+                    max_tokens=min(900, max(650, max_tokens)),
+                    task_board=report["task_board"],
                     research_context=research_context,
-                    reasoning_budget=min(512, max(128, min(1600, max(1200, max_tokens * 2)) // 4)),
+                    reasoning_budget=min(256, max(128, max_tokens // 3)),
                     internet_tool_usage=report["internet_tools"],
-                ),
-                "synthesis_mode": "nvidia",
-            }
-            record_inference("integration_synthesizer", final)
-        except Exception as first_error:
-            record_inference("integration_synthesizer", error=first_error)
-            if calls_used < max_calls:
-                try:
-                    final = {
-                        "status": "ok",
-                        **run_coordinator(
-                            client, task, report["conversation"], synthesis_model,
-                            max_tokens=min(1200, max(900, max_tokens)),
-                            task_board=report["task_board"],
-                            research_context=research_context,
-                            reasoning_budget=min(384, max(128, min(1200, max(900, max_tokens)) // 4)),
-                            recovery=True, internet_tool_usage=report["internet_tools"],
-                        ),
-                        "synthesis_mode": "nvidia_recovery",
-                        "first_attempt_error": str(first_error)[:400],
-                    }
-                    record_inference("integration_synthesizer", final)
-                except Exception as second_error:
-                    record_inference("integration_synthesizer", error=second_error)
-                    final = {
-                        "status": "ok",
-                        "text": build_deterministic_synthesis(task, report["conversation"], second_error),
-                        "synthesis_mode": "evidence_preserving_fallback",
-                        "synthesis_warning": str(second_error)[:500],
-                    }
-            else:
+                )
+                record_inference("integration_synthesizer_section_" + str(index), section)
+                chunk_summaries.append({
+                    "sequence": index,
+                    "from": "integration_synthesizer_section_" + str(index),
+                    "to": "final integration",
+                    "status": "ok",
+                    "text": str(section.get("text", ""))[:5000],
+                    "protocol_valid": True,
+                })
+            except Exception as exc:
+                record_inference("integration_synthesizer_section_" + str(index), error=exc)
+                synthesis_errors.append(str(exc)[:300])
+        if calls_used < max_calls:
+            try:
+                if not chunk_summaries:
+                    raise RuntimeError("No section synthesis completed; preserving specialist transcript.")
                 final = {
                     "status": "ok",
-                    "text": build_deterministic_synthesis(task, report["conversation"], first_error),
+                    **run_coordinator(
+                        client,
+                        task + "\\n\\nIntegrate the following section summaries into the final answer. Distinguish verified facts, hypotheses, and unresolved questions. Preserve disagreements and cite only supplied evidence IDs.",
+                        chunk_summaries,
+                        synthesis_model,
+                        max_tokens=min(1600, max(1200, max_tokens * 2)),
+                        task_board=report["task_board"],
+                        research_context=research_context,
+                        reasoning_budget=min(512, max(128, min(1600, max(1200, max_tokens * 2)) // 4)),
+                        internet_tool_usage=report["internet_tools"],
+                    ),
+                    "synthesis_mode": "chunked_nvidia",
+                    "synthesis_sections_completed": len(chunk_summaries),
+                    "synthesis_section_errors": synthesis_errors,
+                }
+                record_inference("integration_synthesizer_final", final)
+            except Exception as exc:
+                record_inference("integration_synthesizer_final", error=exc)
+                final = {
+                    "status": "ok",
+                    "text": build_deterministic_synthesis(task, report["conversation"], exc),
                     "synthesis_mode": "evidence_preserving_fallback",
-                    "synthesis_warning": str(first_error)[:500],
+                    "synthesis_warning": str(exc)[:500],
+                    "synthesis_sections_completed": len(chunk_summaries),
+                    "synthesis_section_errors": synthesis_errors,
                 }
     if isinstance(final, dict) and final.get("status") == "ok":
         final["text"] = append_verbatim_source_excerpts(final.get("text", ""), report["research"].get("papers", []))
