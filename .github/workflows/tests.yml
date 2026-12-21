@@ -17,13 +17,19 @@ on:
         required: true
         type: choice
         options: ["50", "100", "200", "500", "16", "12", "10", "6"]
-        default: "50"
+        default: "16"
       max_tokens:
         description: "Maximum output tokens per call"
         required: true
         type: choice
         options: ["250", "500", "700"]
         default: "500"
+      client_backend:
+        description: "Inference transport to test in the real 13-agent mission"
+        required: true
+        type: choice
+        options: ["pydantic_ai", "openai"]
+        default: "pydantic_ai"
 
 permissions:
   contents: read
@@ -64,6 +70,7 @@ jobs:
           --auto-model
           --max-calls "${{ inputs.max_calls }}"
           --max-tokens "${{ inputs.max_tokens }}"
+          --client-backend "${{ inputs.client_backend }}"
       - name: Upload full conversation transcript
         if: always()
         uses: actions/upload-artifact@v4
