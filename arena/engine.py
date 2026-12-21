@@ -661,9 +661,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
         1 for item in report["task_board"] if item["verification_required"]
     )
 
-    final = {"status": "skipped"}
-    if calls_used < max_calls:
-        # SYNTHESIS SECTION calls intentionally removed: aggregation is deterministic.
+    # SYNTHESIS SECTION calls intentionally removed: aggregation is deterministic.
     final = {
         "status": "ok",
         "text": build_deterministic_synthesis(
