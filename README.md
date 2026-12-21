@@ -154,7 +154,7 @@ python -m arena.cli run "Your mission" --auto-model --max-calls 50
 
 ## Telegram bot (private multi-agent chat)
 
-Telegram uses the official Bot API and the existing Cloudflare Worker as a webhook. Messages are stored in a private Cloudflare D1 database; GitHub Actions receives only a random job ID, not the message text. The workflow runs the real Python multi-agent engine and returns its final synthesis through Telegram. The public repository does not receive the private task text in the dispatch payload, logs, or artifacts.
+Telegram uses the official Bot API and the existing Cloudflare Worker as a webhook. Messages are stored in a private Cloudflare D1 database; GitHub Actions polls the queue once per minute and retrieves the task over an authenticated Worker endpoint. No message text is put in a GitHub event payload, workflow log, or artifact. The workflow runs the real Python multi-agent engine and returns its final synthesis through Telegram. This avoids requiring a GitHub personal access token. The public repository does not receive the private task text in the dispatch payload, logs, or artifacts.
 
 **Free-first setup required before the bot works:**
 
@@ -165,10 +165,9 @@ Telegram uses the official Bot API and the existing Cloudflare Worker as a webho
    - `TELEGRAM_WEBHOOK_SECRET` — a random secret containing only letters, numbers, underscores or hyphens.
    - `TELEGRAM_ALLOWED_USER_IDS` — your numeric Telegram user ID; comma-separated IDs only if you deliberately want to allow more users.
    - `TELEGRAM_INTERNAL_SECRET` — a separate long random secret shared with GitHub Actions.
-   - `ARENA_GITHUB_TOKEN` — a fine-grained GitHub token restricted to this repository with **Actions: Read and write** permission; it is used only to dispatch the workflow.
 4. Add `TELEGRAM_INTERNAL_SECRET` as a GitHub Actions repository secret. The existing `NVIDIA_API_KEY` secret is used by the runner.
 5. Register the webhook once by calling Telegram's `setWebhook` API with URL `https://nvidia-agent-arena-chat.varmaabhi47.workers.dev/telegram/webhook` and the same `secret_token` configured above. Keep the bot token and webhook secret private.
 
-The bot accepts private text messages only. `/start` and `/help` explain usage. Prefix a task with `@team` to ask the full specialist group, or mention a specialist such as `@red_team`; an ordinary message starts with Mission Commander. Missions are serialized and capped at 16 NVIDIA calls, including final synthesis. No automatic paid fallback is configured.
+The bot accepts private text messages only. A GitHub Actions schedule checks for queued work once per minute; this can introduce a short startup delay. `/start` and `/help` explain usage. Prefix a task with `@team` to ask the full specialist group, or mention a specialist such as `@red_team`; an ordinary message starts with Mission Commander. Missions are serialized and capped at 16 NVIDIA calls, including final synthesis. No automatic paid fallback is configured.
 
 **Important:** Telegram's Bot API is free to use, but NVIDIA inference remains subject to NVIDIA's changing free-tier limits. Cloudflare D1 and Workers have free-tier limits. This is not an unlimited service. Do not add secrets to GitHub files or send the bot token in this chat.
