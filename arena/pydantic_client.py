@@ -32,7 +32,7 @@ class NvidiaPydanticClient:
             max_retries=0,
         )
         try:
-            profile = OpenAIModelProfile(openai_supports_max_completion_tokens=False)
+            profile = OpenAIModelProfile(openai_chat_supports_max_completion_tokens=False)
             provider = OpenAICompatibleProvider(
                 "nvidia",
                 openai_client=sdk_client,
