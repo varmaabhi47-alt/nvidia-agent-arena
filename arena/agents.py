@@ -111,10 +111,16 @@ def normalize_tool_request(value):
     # Models vary between OpenAI function calls, compact tool/args objects, and
     # wrappers that place the actual call under tool_call or function.
     envelope = value.get("tool_call") if isinstance(value.get("tool_call"), dict) else value
-    nested = envelope.get("function") if isinstance(envelope.get("function"), dict) else {}
+    nested = envelope.get("function") if isinstance(envelope.get("function"), dict) else (
+        envelope.get("function_call") if isinstance(envelope.get("function_call"), dict) else {}
+    )
+    tool_value = envelope.get("tool")
+    if isinstance(tool_value, dict) and not nested:
+        nested = tool_value
     name = (
-        envelope.get("name") or envelope.get("tool_name") or envelope.get("tool")
-        or nested.get("name")
+        envelope.get("name") or envelope.get("tool_name")
+        or (tool_value if isinstance(tool_value, str) else None)
+        or nested.get("name") or nested.get("tool_name")
     )
     if isinstance(name, dict):
         name = name.get("name") or name.get("tool_name")
@@ -173,6 +179,11 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         "criteria, prior-art status and exact source/method references. If a quantity or equation "
         "cannot be justified, say so explicitly rather than fabricate it. "
         "Available read-only tools and schemas: " + json.dumps(TOOL_CATALOG) + ". "
+        "IMPORTANT TOOL FORMAT: every tool_calls item MUST be an object shaped exactly like "
+        '{"name":"search_scholarly_papers","arguments":{"query":"durable task queues crash recovery"}}. '
+        "Use the exact registered name and an object-valued arguments field; do not use args, "
+        "parameters, prose, positional strings, or provider-native wrappers. "
+        "If no tool is needed, return an empty tool_calls array. "
         "Return ONLY one valid JSON object with this exact top-level shape: "
         '{"message":"...","to":[],"tool_calls":[],"tasks":[],"code_patch":"","transfer_assessments":[]}. '
         "Valid roles: " + roster + ". Divisions: " + division_map + "."
