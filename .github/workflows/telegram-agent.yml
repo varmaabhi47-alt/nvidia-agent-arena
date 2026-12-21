@@ -43,7 +43,7 @@ jobs:
           req = urllib.request.Request(
               url,
               data=b"{}", method="POST",
-              headers={"Authorization": "Bearer " + os.environ["TELEGRAM_INTERNAL_SECRET"], "Content-Type": "application/json"}
+              headers={"Authorization": "Bearer " + os.environ["TELEGRAM_INTERNAL_SECRET"], "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
           )
           try:
               with urllib.request.urlopen(req, timeout=30) as response:
@@ -80,7 +80,7 @@ jobs:
           secret = os.environ["TELEGRAM_INTERNAL_SECRET"]
           req = urllib.request.Request(
               base + "/internal/telegram/next",
-              headers={"Authorization": "Bearer " + secret}
+              headers={"Authorization": "Bearer " + secret, "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
           )
           with urllib.request.urlopen(req, timeout=30) as response:
               job = json.loads(response.read().decode())
