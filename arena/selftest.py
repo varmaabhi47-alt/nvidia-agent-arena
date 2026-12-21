@@ -83,7 +83,7 @@ def test_report_quality_gates():
     assert not metric_audit["passed"] and "95% accuracy" in metric_audit["flagged_claims"][0]
     base["final_summary"]["text"] = "The system targets 95% accuracy; this is not measured."
     assert audit_metric_claims(base)["passed"]
-    base["final_summary"]["text"] = "Barrett (2019) proves five-sigma significance at p < 0.01."
+    base["final_summary"]["text"] = "We searched the literature and Barrett (2019) proves five-sigma significance at p < 0.01."
     synthesis_audit = audit_synthesis_claims(base)
     assert not synthesis_audit["bibliography_passed"]
     assert not synthesis_audit["statistical_threshold_passed"]
