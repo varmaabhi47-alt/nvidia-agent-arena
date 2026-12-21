@@ -239,46 +239,98 @@ def search_papers(task, per_source=5):
     }
 
 
+def normalize_open_access_url(value):
+    """Repair common scholarly URL defects without weakening host/path checks."""
+    raw = _clean(value, 2000)
+    if not raw:
+        return ""
+    raw = raw.strip().strip("<>\\\"' ")
+    if raw.startswith("//"):
+        raw = "https:" + raw
+    elif "://" not in raw:
+        raw = "https://" + raw.lstrip("/")
+    parsed = urllib.parse.urlsplit(raw)
+    if parsed.scheme.lower() == "http":
+        parsed = parsed._replace(scheme="https")
+    if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
+        return ""
+    host = parsed.hostname.lower().rstrip(".")
+    if host in {"localhost", "metadata.google.internal"} or host.endswith((".localhost", ".local", ".internal")):
+        return ""
+    try:
+        import ipaddress
+        address = ipaddress.ip_address(host)
+        if not address.is_global:
+            return ""
+    except ValueError:
+        pass
+    return urllib.parse.urlunsplit(parsed._replace(fragment=""))
+
+
 def fetch_open_access_full_text(papers, max_papers=5, max_bytes=4000000, max_pages=12, max_chars=18000):
-    """Fetch legal OA PDFs with strict byte/page/text bounds."""
+    """Fetch legal OA full text from multiple public scholarly hosts with bounded retries."""
     results = []
     for paper in (papers or [])[:max(0, min(int(max_papers), 5))]:
         ref = paper.get("reference")
-        urls = [paper.get("open_access_pdf_url", "")]
-        match = re.search(r"arxiv\.org/(?:abs|pdf)/([0-9]{4}\.[0-9]{4,5})(?:v[0-9]+)?", str(paper.get("url") or ""), re.I)
+        raw_urls = [
+            paper.get("open_access_pdf_url", ""),
+            paper.get("pdf_url", ""),
+        ]
+        paper_url = str(paper.get("url") or "")
+        if re.search(r"(?i)\\.pdf(?:$|[?#])", paper_url):
+            raw_urls.append(paper_url)
+        match = re.search(r"arxiv\\.org/(?:abs|pdf)/([0-9]{4}\\.[0-9]{4,5})(?:v[0-9]+)?", paper_url, re.I)
         if match:
-            urls.append("https://export.arxiv.org/pdf/" + match.group(1))
-        urls = list(dict.fromkeys(url for url in urls if url))
+            paper_id = match.group(1)
+            raw_urls.extend([
+                "https://export.arxiv.org/pdf/" + paper_id,
+                "https://arxiv.org/pdf/" + paper_id + ".pdf",
+            ])
+        urls = list(dict.fromkeys(normalize_open_access_url(url) for url in raw_urls))
+        urls = [url for url in urls if url][:5]
         if not urls:
-            results.append({"reference": ref, "status": "not_available"})
+            results.append({"reference": ref, "status": "not_available", "attempted_urls": []})
             continue
         last_error, record = "No candidate could be read.", None
-        for url in urls[:3]:
-            parsed = urllib.parse.urlparse(url)
-            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-                last_error = "Candidate failed public HTTPS validation."
-                continue
-            try:
-                request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/pdf"})
-                with urllib.request.urlopen(request, timeout=18) as response:
-                    content_type = str(response.headers.get("Content-Type", "")).lower()
-                    payload = response.read(max_bytes + 1)
-                if len(payload) > max_bytes:
-                    raise ValueError("PDF exceeded byte limit")
-                if not payload.startswith(b"%PDF") and "pdf" not in content_type:
-                    raise ValueError("URL did not return a PDF")
-                reader = PdfReader(io.BytesIO(payload), strict=False)
-                pages = reader.pages[:max_pages]
-                extracted = _clean("\\n".join((page.extract_text() or "") for page in pages), max_chars)
-                if len(extracted) < 250:
-                    raise ValueError("Insufficient extractable text")
-                record = {"reference": ref, "status": "fetched", "source_url": url,
-                          "pages_read": len(pages), "text": extracted,
-                          "evidence_level": "open_access_full_text", "truncated": len(extracted) >= max_chars}
+        attempted = []
+        for url in urls:
+            # A failed mirror gets one bounded retry; the next mirror is then tried.
+            for retry in range(2):
+                attempted.append({"url": url, "attempt": retry + 1})
+                try:
+                    request = urllib.request.Request(
+                        url, headers={"User-Agent": USER_AGENT, "Accept": "application/pdf,application/octet-stream"}
+                    )
+                    with urllib.request.urlopen(request, timeout=18) as response:
+                        final_url = normalize_open_access_url(response.geturl())
+                        content_type = str(response.headers.get("Content-Type", "")).lower()
+                        payload = response.read(max_bytes + 1)
+                    if not final_url:
+                        raise ValueError("Redirect target failed public HTTPS validation")
+                    if len(payload) > max_bytes:
+                        raise ValueError("PDF exceeded byte limit")
+                    if not payload.startswith(b"%PDF") and "pdf" not in content_type:
+                        raise ValueError("URL did not return a PDF")
+                    reader = PdfReader(io.BytesIO(payload), strict=False)
+                    pages = reader.pages[:max_pages]
+                    extracted = _clean("\\n".join((page.extract_text() or "") for page in pages), max_chars)
+                    if len(extracted) < 250:
+                        raise ValueError("Insufficient extractable text")
+                    record = {
+                        "reference": ref, "status": "fetched", "source_url": final_url,
+                        "pages_read": len(pages), "text": extracted,
+                        "evidence_level": "open_access_full_text",
+                        "truncated": len(extracted) >= max_chars,
+                        "attempted_urls": attempted,
+                    }
+                    break
+                except Exception as exc:
+                    last_error = type(exc).__name__ + ": " + _clean(exc, 160)
+            if record:
                 break
-            except Exception as exc:
-                last_error = type(exc).__name__ + ": " + _clean(exc, 160)
-        results.append(record or {"reference": ref, "status": "failed", "reason": last_error})
+        results.append(record or {
+            "reference": ref, "status": "failed", "reason": last_error, "attempted_urls": attempted,
+        })
     return results
 
 
