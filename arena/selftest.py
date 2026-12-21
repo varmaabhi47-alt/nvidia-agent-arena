@@ -5,6 +5,8 @@ from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
 from .client import NvidiaClient
 import inspect
+import os
+import tempfile
 from unittest.mock import patch
 from types import SimpleNamespace
 
@@ -79,9 +81,64 @@ def test_pydantic_client_single_budgeted_call():
     assert calls["settings"]["max_tokens"] == 700
     assert calls["settings"]["extra_body"]["reasoning_budget"] == 128
 
+
+def test_full_arena_engine_integration_and_failure_isolation():
+    from . import engine
+
+    class FakeTransport:
+        def __init__(self):
+            self.calls = []
+
+        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None):
+            self.calls.append({"system": system, "model": model})
+            if "CHIEF ENGINEER —" in system:
+                raise RuntimeError("synthetic isolated provider failure")
+            if "INTEGRATION SYNTHESIZER" in system:
+                content = "FINAL_SYNTHESIS_OK"
+            else:
+                content = json.dumps({
+                    "message": "Concrete specialist finding.",
+                    "to": [], "tool_calls": [], "tasks": [], "code_patch": ""
+                })
+            return {
+                "text": content, "latency_seconds": 0.01, "prompt_tokens": 10,
+                "completion_tokens": 20, "retry_count": 0, "finish_reason": "stop",
+                "attempts": [{"attempt": 1}]
+            }
+
+    import json
+    fake = FakeTransport()
+    models = {role: "fake-model" for role in (*ROLES, "judge")}
+    original_cwd = os.getcwd()
+    try:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            os.chdir(temp_dir)
+            with patch.object(engine, "search_papers", return_value={"papers": [], "errors": []}), \
+                 patch.object(engine, "format_research_context", return_value="No external papers were retrieved."):
+                report = engine.execute(fake, "Run a full-team integration test", models, max_calls=16, max_tokens=500)
+    finally:
+        os.chdir(original_cwd)
+
+    metrics = report["inference_metrics"]
+    assert report["calls_attempted"] == 13, report["calls_attempted"]
+    assert metrics["requests_attempted"] == 13, metrics
+    assert metrics["requests_succeeded"] == 12, metrics
+    assert metrics["requests_failed"] == 1, metrics
+    assert metrics["prompt_tokens"] == 120, metrics
+    assert metrics["completion_tokens"] == 240, metrics
+    assert metrics["total_tokens"] == 360, metrics
+    assert metrics["retry_count"] == 0, metrics
+    assert metrics["execution_mode"] == "serial_dependency_aware_queue"
+    assert metrics["max_concurrency"] == 1
+    assert len([m for m in report["conversation"] if m.get("from") in ROLES and m.get("from") != "integration_synthesizer"]) == 12
+    assert report["final_summary"]["text"] == "FINAL_SYNTHESIS_OK"
+    assert len(fake.calls) == 13, len(fake.calls)
+
+
 def run_tests():
     test_nvidia_client_single_budgeted_call()
     test_pydantic_client_single_budgeted_call()
+    test_full_arena_engine_integration_and_failure_isolation()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -175,6 +232,7 @@ def run_tests():
     print("PASS: agent patch path restrictions and unsafe-path rejection")
     print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
     print("PASS: PydanticAI adapter one-run, zero-retry and reasoning-budget contract")
+    print("PASS: full 12-specialist plus final-synthesizer engine integration, failure isolation and token telemetry")
     print("PASS: full specialist swarm starts by default with reserved synthesis recovery")
     print("PASS: offline self-test (no NVIDIA API calls)")
 
