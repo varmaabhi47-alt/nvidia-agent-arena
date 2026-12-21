@@ -203,6 +203,16 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
             "requested_tools": [str(x.get("name", "unknown")) for x in tool_requests if isinstance(x, dict)],
         })
 
+        # Stream each real agent contribution to the runner's stdout. The Telegram
+        # workflow forwards these events to the originating mission topic.
+        print("ARENA_EVENT:" + json.dumps({
+            "agent": role,
+            "division": next((d for d, members in DIVISIONS.items() if role in members), "unassigned"),
+            "status": status,
+            "text": str(result.get("message", ""))[:3200],
+            "sequence": sequence,
+        }, ensure_ascii=False), flush=True)
+
         for requested in tool_requests:
             if report["internet_tools"]["calls_used"] >= report["internet_tools"]["max_calls"]:
                 tool_name = str(requested.get("name", "unknown")) if isinstance(requested, dict) else "invalid"
