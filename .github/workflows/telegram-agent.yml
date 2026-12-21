@@ -1,6 +1,8 @@
 name: Arena Telegram Mission
 
 on:
+  schedule:
+    - cron: "*/5 * * * *"
   push:
     branches: [main]
     paths:
@@ -92,6 +94,9 @@ jobs:
           if job.get("job_id"):
               with open("telegram-task.json", "w", encoding="utf-8") as handle:
                   json.dump(job, handle)
+              if job.get("checkpoint"):
+                  with open("mission-checkpoint.json", "w", encoding="utf-8") as handle:
+                      json.dump(job["checkpoint"], handle)
               value = "true"
           else:
               value = "false"
@@ -108,6 +113,8 @@ jobs:
           NVIDIA_BASE_URL: https://integrate.api.nvidia.com/v1
           ARENA_WORKER_URL: https://nvidia-agent-arena-chat.varmaabhi47.workers.dev
           TELEGRAM_INTERNAL_SECRET: ${{ secrets.TELEGRAM_INTERNAL_SECRET }}
+          ARENA_JOB_ID: ""
+          ARENA_LEASE_TOKEN: ""
           ARENA_MAX_CALLS: ${{ inputs.max_calls || '12' }}
           ARENA_MAX_TOKENS: ${{ inputs.max_tokens || '500' }}
         run: |
@@ -117,10 +124,15 @@ jobs:
           with open("telegram-task.json", encoding="utf-8") as handle:
               job = json.load(handle)
           job_id, task = job["job_id"], job["task"]
+          lease_token = job["lease_token"]
+          os.environ["ARENA_JOB_ID"] = job_id
+          os.environ["ARENA_LEASE_TOKEN"] = lease_token
           base = os.environ["ARENA_WORKER_URL"].rstrip("/")
           secret = os.environ["TELEGRAM_INTERNAL_SECRET"]
 
           def send(payload):
+              payload = dict(payload)
+              payload["lease_token"] = lease_token
               data = json.dumps(payload).encode()
               for attempt in range(4):
                   req = urllib.request.Request(
@@ -140,9 +152,9 @@ jobs:
                   time.sleep(0.75 * (2 ** attempt))
               raise RuntimeError("Final Telegram delivery exhausted retries")
 
-          event_sequence = 0
-
           def post_agent_event(payload):
+              payload = dict(payload)
+              payload["lease_token"] = lease_token
               data = json.dumps(payload).encode()
               for attempt in range(4):
                   req = urllib.request.Request(
@@ -167,7 +179,8 @@ jobs:
                   [sys.executable, "-m", "arena.cli", "run", task,
                    "--auto-model", "--client-backend", "pydantic_ai",
                    "--max-calls", os.getenv("ARENA_MAX_CALLS", "12"),
-                   "--max-tokens", os.getenv("ARENA_MAX_TOKENS", "500")],
+                   "--max-tokens", os.getenv("ARENA_MAX_TOKENS", "500"),
+                   *(["--resume-checkpoint", "mission-checkpoint.json"] if os.path.exists("mission-checkpoint.json") else [])],
                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
               )
               for line in process.stdout:
@@ -176,10 +189,9 @@ jobs:
                       continue
                   try:
                       event = json.loads(line[len("ARENA_EVENT:"):])
-                      event_sequence += 1
                       payload = {
                           "job_id": job_id,
-                          "event_id": job_id + ":" + str(event_sequence),
+                          "event_id": job_id + ":" + str(event.get("sequence", 1)),
                           "agent": event.get("agent", "agent"),
                           "to": event.get("to") or [],
                           "status": event.get("status", "ok"),
@@ -195,7 +207,7 @@ jobs:
               return_code = process.wait(timeout=3300)
               files = sorted(glob.glob("runs/arena-*.json"), key=os.path.getmtime)
               if return_code != 0 or not files:
-                  answer = "The Arena mission could not complete. Check the NVIDIA API key, model access and GitHub Actions logs."
+                  raise RuntimeError("Arena runner stopped before a completed report; the D1 checkpoint is retained for recovery.")
               else:
                   with open(files[-1], encoding="utf-8") as handle:
                       report = json.load(handle)
@@ -219,18 +231,23 @@ jobs:
                       if report.get("code_change_proposals"):
                           answer += "\n\nA code patch was proposed but not applied automatically."
               try:
-                  delivery = send({"job_id": job_id, "text": answer[:3900]})
+                  delivery = send({"job_id": job_id, "lease_token": lease_token, "text": answer[:3900]})
                   if not delivery.get("ok"):
                       print("Final Telegram delivery was not accepted:", delivery)
               except Exception as delivery_error:
                   print("Final Telegram delivery warning:", type(delivery_error).__name__)
-          except Exception:
+          except Exception as mission_error:
               try:
-                  send({
-                      "job_id": job_id,
-                      "text": "The Arena mission failed before a final answer could be delivered. Check the GitHub Actions run for a diagnostic."
-                  })
-              except Exception as delivery_error:
-                  print("Failure notification delivery warning:", type(delivery_error).__name__)
+                  data = json.dumps({"job_id": job_id, "lease_token": lease_token,
+                                     "error": type(mission_error).__name__ + ": " + str(mission_error)[:350]}).encode()
+                  request = urllib.request.Request(
+                      base + "/internal/telegram/release", data=data, method="POST",
+                      headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json",
+                               "User-Agent": "NVIDIA-Agent-Arena"}
+                  )
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      print("Mission released for checkpoint recovery:", response.read().decode()[:500])
+              except Exception as release_error:
+                  print("Lease release warning; expiry will recover it:", type(release_error).__name__)
               raise
           PY
