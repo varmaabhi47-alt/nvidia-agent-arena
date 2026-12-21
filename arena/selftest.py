@@ -1,5 +1,5 @@
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
-from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients
+from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists
 from .research import format_research_context
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
@@ -40,9 +40,12 @@ def run_tests():
     assert resolve_initial_agents("@science_intelligence find relevant work") == ["science_intelligence"]
     assert resolve_initial_agents("LATEST USER MESSAGE: @red_team challenge this") == ["red_team"]
     assert resolve_initial_agents("@engineering build the smallest system") == DIVISIONS["engineering"]
-    assert resolve_initial_agents("@team discuss this") == list(ROLES)
+    assert resolve_initial_agents("@team discuss this") == list(ACTIVE_ROLES)
+    assert "integration_synthesizer" not in ACTIVE_ROLES
+    assert required_specialists("Implement a bug fix in the code") == ["solution_designer", "test_engineer", "verification_engineer", "red_team"]
+    assert required_specialists("Research this scientific question") == []
     assert resolve_initial_agents("@literature_scout find papers") == ["science_intelligence"]
-    assert expand_recipients(["test_reliability", "red_team"], "mission_commander") == [
+    assert expand_recipients(["test_reliability", "red_team", "mission_commander", "integration_synthesizer"], "chief_engineer") == [
         "test_engineer", "verification_engineer", "red_team"
     ]
 
@@ -77,7 +80,10 @@ def run_tests():
             pass
     print("PASS: 13 outcome-owning agents across six divisions")
     print("PASS: first-principles five-step engineering discipline")
-    print("PASS: flat, direct agent-to-agent routing")
+    print("PASS: minimal two-level hierarchy with one commander and flat specialists")
+    print("PASS: final synthesizer is final-only; leadership loops are blocked")
+    print("PASS: implementation missions reserve designer, test, verification and red-team calls")
+    print("PASS: direct specialist-to-specialist routing")
     print("PASS: division mentions and legacy role aliases")
     print("PASS: bounded autonomous task proposals and role validation")
     print("PASS: duplicate, malformed and oversized task proposals are filtered")
