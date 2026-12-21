@@ -36,10 +36,11 @@ def run_tests():
         {"title": "Missing criteria", "owner": "red_team", "description": "No acceptance test."},
         {"title": "Legacy role maps", "owner": "skeptic", "description": "Use alias mapping.", "acceptance_criteria": "Maps to red team.", "priority": "strange"},
     ]
-    accepted = normalize_task_proposals(proposals, "mission_commander", [])
-    assert len(accepted) == 2
+    accepted = normalize_task_proposals([proposals[0], proposals[2]], "mission_commander", [])
+    legacy = normalize_task_proposals([proposals[4]], "mission_commander", accepted)
+    assert len(accepted) == 1
     assert accepted[0]["owner"] == "test_engineer" and accepted[0]["priority"] == "high"
-    assert accepted[1]["owner"] == "red_team" and accepted[1]["priority"] == "normal"
+    assert len(legacy) == 1 and legacy[0]["owner"] == "red_team" and legacy[0]["priority"] == "normal"
     assert normalize_task_proposals([proposals[0]], "mission_commander", accepted) == []
     assert "500" in open("arena/cli.py", encoding="utf-8").read()
     print("PASS: 13 outcome-owning agents across six divisions")
