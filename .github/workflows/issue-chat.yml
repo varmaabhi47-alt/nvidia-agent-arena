@@ -84,6 +84,10 @@ jobs:
               `- [R${i + 1}] [${p.title}](${p.url}) · ${p.source} · ${p.year || 'year unknown'}${p.authors?.length ? ' · ' + p.authors.join(', ') : ''}`
             ).join('\n') || 'No paper records retrieved.';
             const researchErrors = (report.research?.errors || []).join('; ');
+            const codeChanges = (report.code_change_proposals || []).map(p =>
+              `- **${p.agent}** submitted a proposed diff (${(p.patch || '').length} characters). It was not applied to the main repository or merged.`
+            ).join('\\n') || 'No code patch was proposed.';
+            const sandboxLink = `https://github.com/${owner}/${repo}/actions/runs/${context.runId}`;
             const taskBoard = (report.task_board || []).map(t =>
               `- **${t.id} · ${t.priority} · ${t.owner}** — ${t.title} [${t.status}]\n  Acceptance: ${t.acceptance_criteria}`
             ).join('\n') || 'No additional work packages were proposed.';
@@ -103,6 +107,10 @@ jobs:
               '## Autonomous mission task board',
               '',
               taskBoard,
+              '',
+              '## Proposed code changes',
+              codeChanges,
+              `Sandbox verification (separate job, no NVIDIA key): ${sandboxLink}`,
               '',
               '## Mission review',
               '',
