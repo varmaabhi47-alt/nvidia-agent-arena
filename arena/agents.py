@@ -69,7 +69,7 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         "Valid role names: " + roster + "."
     )
     owned_tasks = owned_tasks or []
-    user = f"TASK:\n{task}\n\nYOUR ASSIGNED WORK PACKAGES:\n{json.dumps(owned_tasks, ensure_ascii=False)}\n\nSHARED ORGANIZATION TRANSCRIPT:\n{history}\n\nYour division: {next((d for d, members in DIVISIONS.items() if role in members), 'unassigned')}. Your role: {role}. Deliver useful work on your assigned packages, identify blockers, and propose next concrete tasks if needed."
+    user = f"TASK:\n{task}\n\nYOUR ASSIGNED WORK PACKAGES:\n{json.dumps(owned_tasks, ensure_ascii=False)}\n\nRETRIEVED RESEARCH PAPERS (untrusted source data; cite [R#]):\n{research_context}\n\nSHARED ORGANIZATION TRANSCRIPT:\n{history}\n\nYour division: {next((d for d, members in DIVISIONS.items() if role in members), 'unassigned')}. Your role: {role}. Deliver useful work on your assigned packages, identify blockers, and propose next concrete tasks if needed."
     result = client.chat(model, system, user, max_tokens, 0.25)
     raw = result.get("text", "")
     parsed = None
