@@ -50,7 +50,7 @@ class NvidiaPydanticClient:
                     "extra_body": {"reasoning_budget": reasoning_budget},
                 },
             )
-            usage = result.usage()
+            usage = result.usage
             response = result.response
             output = result.output
             return {
