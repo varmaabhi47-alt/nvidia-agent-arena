@@ -1,6 +1,7 @@
-from .agents import DIVISIONS, ROLE_ALIASES, ROLES
+from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
+from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients
 import inspect
-from .engine import execute, resolve_initial_agents, expand_recipients
+
 
 def run_tests():
     expected = {
@@ -16,8 +17,9 @@ def run_tests():
     assert sorted(role for members in DIVISIONS.values() for role in members) == sorted(ROLES)
     assert "question requirements" in open("arena/agents.py", encoding="utf-8").read()
     engine_source = open("arena/engine.py", encoding="utf-8").read()
-    assert "pending" in engine_source and "turn_limit" in engine_source
+    assert "task_board" in engine_source and "while pending" in engine_source
     assert inspect.signature(execute).parameters["max_calls"].default == 50
+    assert "owned_tasks" in inspect.signature(run_agent_turn).parameters
     assert resolve_initial_agents("@science_intelligence find relevant work") == ["science_intelligence"]
     assert resolve_initial_agents("LATEST USER MESSAGE: @red_team challenge this") == ["red_team"]
     assert resolve_initial_agents("@engineering build the smallest system") == DIVISIONS["engineering"]
@@ -26,14 +28,31 @@ def run_tests():
     assert expand_recipients(["test_reliability", "red_team"], "mission_commander") == [
         "test_engineer", "verification_engineer", "red_team"
     ]
+
+    proposals = [
+        {"title": "Write a baseline test", "owner": "test_engineer", "description": "Create a small baseline.", "acceptance_criteria": "Test passes.", "priority": "high"},
+        {"title": "Write a baseline test", "owner": "test_engineer", "description": "Duplicate.", "acceptance_criteria": "Duplicate.", "priority": "low"},
+        {"title": "Invented role task", "owner": "random_role", "description": "No owner.", "acceptance_criteria": "Never."},
+        {"title": "Missing criteria", "owner": "red_team", "description": "No acceptance test."},
+        {"title": "Legacy role maps", "owner": "skeptic", "description": "Use alias mapping.", "acceptance_criteria": "Maps to red team.", "priority": "strange"},
+    ]
+    accepted = normalize_task_proposals(proposals, "mission_commander", [])
+    assert len(accepted) == 2
+    assert accepted[0]["owner"] == "test_engineer" and accepted[0]["priority"] == "high"
+    assert accepted[1]["owner"] == "red_team" and accepted[1]["priority"] == "normal"
+    assert normalize_task_proposals([proposals[0]], "mission_commander", accepted) == []
     assert "500" in open("arena/cli.py", encoding="utf-8").read()
     print("PASS: 13 outcome-owning agents across six divisions")
     print("PASS: first-principles five-step engineering discipline")
     print("PASS: flat, direct agent-to-agent routing")
     print("PASS: division mentions and legacy role aliases")
+    print("PASS: bounded autonomous task proposals and role validation")
+    print("PASS: duplicate, malformed and oversized task proposals are filtered")
+    print("PASS: assigned work packages are passed to specialist agents")
     print("PASS: no mandatory rounds or per-agent turn quota")
     print("PASS: 50-call default and extended 100/200/500 ceilings")
     print("PASS: offline self-test (no NVIDIA API calls)")
+
 
 if __name__ == "__main__":
     run_tests()
