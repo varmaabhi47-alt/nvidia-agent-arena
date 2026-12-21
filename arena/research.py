@@ -75,16 +75,28 @@ def search_papers(task, per_source=5):
     except Exception as exc:
         errors.append("OpenAlex: " + type(exc).__name__ + ": " + _clean(exc, 180))
 
-    # arXiv Atom API. Query is bounded and XML parsing is namespace-aware.
+    # arXiv Atom API. Start precise, then relax only when the strict query is empty.
+    # This avoids silently returning zero papers for multi-concept tasks while keeping
+    # the fallback bounded to one additional public request.
+    arxiv_attempts = []
     try:
-        arxiv_query = " AND ".join("all:" + t for t in terms[:6])
-        url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({
-            "search_query": arxiv_query, "start": 0, "max_results": min(max(int(per_source), 1), 5),
-            "sortBy": "relevance", "sortOrder": "descending",
-        })
-        root = ET.fromstring(_get(url).decode("utf-8"))
         ns = {"a": "http://www.w3.org/2005/Atom"}
-        for entry in root.findall("a:entry", ns):
+        query_variants = [
+            ("strict_all_terms", " AND ".join("all:" + t for t in terms[:6])),
+            ("relaxed_any_terms", " OR ".join("all:" + t for t in terms[:4])),
+        ]
+        entries = []
+        for query_kind, arxiv_query in query_variants:
+            url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({
+                "search_query": arxiv_query, "start": 0, "max_results": min(max(int(per_source), 1), 5),
+                "sortBy": "relevance", "sortOrder": "descending",
+            })
+            root = ET.fromstring(_get(url).decode("utf-8"))
+            entries = root.findall("a:entry", ns)
+            arxiv_attempts.append({"strategy": query_kind, "query": arxiv_query, "result_count": len(entries)})
+            if entries:
+                break
+        for entry in entries:
             link = next((x.attrib.get("href", "") for x in entry.findall("a:link", ns)
                          if x.attrib.get("rel") == "alternate"), "")
             authors = [_clean(x.findtext("a:name", default="", namespaces=ns), 100)
@@ -98,6 +110,7 @@ def search_papers(task, per_source=5):
             })
     except Exception as exc:
         errors.append("arXiv: " + type(exc).__name__ + ": " + _clean(exc, 180))
+        arxiv_attempts.append({"strategy": "failed", "error": type(exc).__name__ + ": " + _clean(exc, 120)})
 
     seen, unique = set(), []
     for paper in papers:
@@ -126,6 +139,7 @@ def search_papers(task, per_source=5):
         "query_terms": terms[:10],
         "rejected_irrelevant_results": rejected_irrelevant,
         "relevance_filter": "minimum_two_query_term_overlap",
+        "arxiv_search_attempts": arxiv_attempts,
     }
 
 def _tokens(text):
