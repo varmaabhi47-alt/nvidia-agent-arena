@@ -17,6 +17,11 @@ STOP = {
     "our", "paper", "papers", "please", "research", "should", "that", "their",
     "them", "then", "there", "these", "this", "those", "using", "what", "when",
     "where", "which", "with", "would", "your", "agent", "agents", "system",
+    "investigate", "difficult", "problem", "identify", "leads", "challenge",
+    "assumptions", "propose", "falsifiable", "tests", "test", "ideas", "solutions",
+    "candidate", "candidates", "relevant", "initial", "first", "concrete", "specific",
+    "explore", "understand", "analyze", "analysis", "possible", "approach", "approaches",
+    "design", "make", "find", "give", "help", "research", "papers", "paper", "please",
 }
 
 def _get(url, timeout=12, max_bytes=2_000_000):
@@ -45,8 +50,8 @@ def search_papers(task, per_source=5):
     """Return up to per_source records from each public source; failures are non-fatal."""
     query = _clean(task, 220)
     terms = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", query.lower()) if w not in STOP]
-    if not query or not terms:
-        return {"papers": [], "errors": ["No usable research terms were found."]}
+    if not query or len(set(terms)) < 2:
+        return {"papers": [], "errors": ["No sufficiently specific domain terms were found; generic missions are skipped to avoid irrelevant paper matches."], "query_terms": terms}
 
     papers, errors = [], []
     # OpenAlex public API. Abstracts are reconstructed from its inverted index.
@@ -414,22 +419,44 @@ def format_cross_field_context(candidates):
     return "\n".join(lines)
 
 
-def format_research_context(result):
+def format_research_context(result, max_papers=8, abstract_chars=800, max_passages=2):
     papers = result.get("papers", [])
     if not papers:
         return "No papers were retrieved. Search errors: " + json.dumps(result.get("errors", []))
-    blocks = []
     passages = result.get("retrieved_passages", [])
+    passage_scores = {}
+    for item in passages:
+        ref = item.get("reference")
+        passage_scores[ref] = max(passage_scores.get(ref, 0), float(item.get("score", 0) or 0))
+    required_refs = set()
+    for gap in result.get("research_gaps", []):
+        if gap.get("source_reference"):
+            required_refs.add(gap["source_reference"])
+    for candidate in result.get("cross_field_candidates", []):
+        required_refs.update(ref for ref in (candidate.get("source_reference"), candidate.get("method_reference")) if ref)
+    ranked = sorted(
+        range(1, len(papers) + 1),
+        key=lambda i: (-passage_scores.get(f"R{i}", 0), 0 if f"R{i}" in required_refs else 1, i)
+    )
+    selected = set(ranked[:max(1, int(max_papers))]) | {
+        int(ref[1:]) for ref in required_refs if str(ref).startswith("R") and str(ref)[1:].isdigit()
+    }
+    blocks = []
     for i, p in enumerate(papers, 1):
+        if i not in selected:
+            continue
         blocks.append(
             f"[R{i}] {p.get('title')} ({p.get('year') or 'year unknown'}) | {p.get('source')}\n"
             f"Authors: {', '.join(p.get('authors') or []) or 'not supplied'}\n"
-            f"URL: {p.get('url') or 'not supplied'}\nAbstract: {p.get('abstract') or 'abstract unavailable'}"
+            f"URL: {p.get('url') or 'not supplied'}\nAbstract: {(p.get('abstract') or 'abstract unavailable')[:abstract_chars]}"
         )
-        paper_passages = [item for item in passages if item.get("reference") == f"R{i}"]
+        paper_passages = [item for item in passages if item.get("reference") == f"R{i}"][:max_passages]
         if paper_passages:
             blocks.append("Retrieved abstract passages:\n" + "\n".join(
-                f"[{item['passage_id']}] score={item['score']}: {item['text']}"
+                f"[{item['passage_id']}] score={item['score']}: {item['text'][:420]}"
                 for item in paper_passages
             ))
+    omitted = len(papers) - len(selected)
+    if omitted > 0:
+        blocks.append(f"{omitted} lower-ranked records omitted from model context; all records remain in the saved report.")
     return "\n\n".join(blocks)
