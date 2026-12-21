@@ -2,7 +2,7 @@ name: Arena Telegram Mission
 
 on:
   schedule:
-    - cron: "* * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -21,8 +21,36 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install -r requirements.txt
-      - name: Run one queued private Telegram mission
+      - name: Claim one private queued mission
+        id: claim
+        env:
+          ARENA_WORKER_URL: https://nvidia-agent-arena-chat.varmaabhi47.workers.dev
+          TELEGRAM_INTERNAL_SECRET: ${{ secrets.TELEGRAM_INTERNAL_SECRET }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request
+          base = os.environ["ARENA_WORKER_URL"].rstrip("/")
+          secret = os.environ["TELEGRAM_INTERNAL_SECRET"]
+          req = urllib.request.Request(
+              base + "/internal/telegram/next",
+              headers={"Authorization": "Bearer " + secret}
+          )
+          with urllib.request.urlopen(req, timeout=30) as response:
+              job = json.loads(response.read().decode())
+          if job.get("job_id"):
+              with open("telegram-task.json", "w", encoding="utf-8") as handle:
+                  json.dump(job, handle)
+              value = "true"
+          else:
+              value = "false"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("has_job=" + value + "\\n")
+          PY
+      - name: Install dependencies
+        if: steps.claim.outputs.has_job == 'true'
+        run: python -m pip install -r requirements.txt
+      - name: Run multi-agent mission and return private answer
+        if: steps.claim.outputs.has_job == 'true'
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           NVIDIA_BASE_URL: https://integrate.api.nvidia.com/v1
@@ -32,22 +60,21 @@ jobs:
           python -m arena.cli selftest
           python - <<'PY'
           import glob, json, os, subprocess, sys, urllib.request
+          with open("telegram-task.json", encoding="utf-8") as handle:
+              job = json.load(handle)
+          job_id, task = job["job_id"], job["task"]
           base = os.environ["ARENA_WORKER_URL"].rstrip("/")
           secret = os.environ["TELEGRAM_INTERNAL_SECRET"]
 
-          def request(url, method="GET", payload=None):
-              data = None if payload is None else json.dumps(payload).encode()
+          def send(payload):
+              data = json.dumps(payload).encode()
               req = urllib.request.Request(
-                  url, data=data, method=method,
+                  base + "/internal/telegram/reply", data=data, method="POST",
                   headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json"}
               )
               with urllib.request.urlopen(req, timeout=30) as response:
                   return json.loads(response.read().decode())
 
-          job = request(base + "/internal/telegram/next")
-          if not job.get("job_id"):
-              raise SystemExit(0)
-          job_id, task = job["job_id"], job["task"]
           try:
               run = subprocess.run(
                   [sys.executable, "-m", "arena.cli", "run", task,
@@ -74,9 +101,9 @@ jobs:
                   answer = summary + refs + checks
                   if report.get("code_change_proposals"):
                       answer += "\\n\\nA code patch was proposed but not applied automatically."
-              request(base + "/internal/telegram/reply", "POST", {"job_id": job_id, "text": answer[:3900]})
+              send({"job_id": job_id, "text": answer[:3900]})
           except Exception:
-              request(base + "/internal/telegram/reply", "POST", {
+              send({
                   "job_id": job_id,
                   "text": "The Arena mission failed before a final answer could be delivered. Check the GitHub Actions run for a diagnostic."
               })
