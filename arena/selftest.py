@@ -396,7 +396,7 @@ def run_tests():
     assert accepted[0]["owner"] == "test_engineer" and accepted[0]["priority"] == "high"
     assert len(legacy) == 1 and legacy[0]["owner"] == "red_team" and legacy[0]["priority"] == "normal"
     assert normalize_task_proposals([proposals[0]], "mission_commander", accepted) == []
-    assert "default=1800" in open("arena/cli.py", encoding="utf-8").read()
+    assert "default=700" in open("arena/cli.py", encoding="utf-8").read()
     safe_diff = """diff --git a/arena/example.py b/arena/example.py
 --- a/arena/example.py
 +++ b/arena/example.py
