@@ -146,13 +146,13 @@ export async function handleAgentWebhook(request,env,slug) {
   if(!message || !message.chat || !message.from || typeof message.text!=="string" || message.chat.type!=="private") return json({ok:true});
   const userId=String(message.from.id), chatId=String(message.chat.id), text=message.text.trim();
   if(!text) return json({ok:true});
-  if(text.length>5000) {
-    try{await api(config.token,"sendMessage",{chat_id:chatId,text:"Please keep each message under 5,000 characters."})}catch{}
-    return json({ok:true});
-  }
   const allowed=(env.TELEGRAM_ALLOWED_USER_IDS||"").split(",").map(x=>x.trim()).filter(Boolean);
   if(!allowed.includes(userId)) {
     try{await api(config.token,"sendMessage",{chat_id:chatId,text:"This private Agent Arena bot is not enabled for your Telegram account."})}catch{}
+    return json({ok:true});
+  }
+  if(text.length>5000) {
+    try{await api(config.token,"sendMessage",{chat_id:chatId,text:"Please keep each message under 5,000 characters."})}catch{}
     return json({ok:true});
   }
   if(/^\/(start|help)(?:@\w+)?$/i.test(text)) {
@@ -184,7 +184,7 @@ export async function handleAgentWebhook(request,env,slug) {
   const active=await env.DB.prepare("SELECT job_id,created_at FROM telegram_jobs WHERE status IN ('queued','running') ORDER BY created_at LIMIT 1").first();
   if(active && now-Number(active.created_at||now)>90*60*1000) {
     await env.DB.prepare("UPDATE telegram_jobs SET status='failed',finished_at=? WHERE job_id=? AND status IN ('queued','running')").bind(now,active.job_id).run();
-    await env.DB.prepare("UPDATE agent_presence SET status='error',updated_at=? WHERE agent_id IN (SELECT agent_slug FROM agent_job_meta WHERE job_id=?)").bind(now,active.job_id).run();
+    await env.DB.prepare("UPDATE agent_presence SET status='error',updated_at=? WHERE agent_id IN (SELECT from_agent FROM agent_messages WHERE job_id=? UNION SELECT to_agent FROM agent_messages WHERE job_id=? AND to_agent IS NOT NULL UNION SELECT agent_slug FROM agent_job_meta WHERE job_id=?)").bind(now,active.job_id,active.job_id,active.job_id).run();
   } else if(active) {
     try{await api(config.token,"sendMessage",{chat_id:chatId,text:"Arena is processing another mission. Your mission was not queued; please retry when it finishes."})}catch{}
     return json({ok:true,busy:true});
@@ -212,7 +212,8 @@ export async function handleAgentWebhook(request,env,slug) {
     return json({ok:false,error:"queue_failed"},503);
   }
   await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'busy',?)").bind(slug,now).run();
-  const started=await dispatch(env);
+  let started;
+  try { started=await dispatch(env); } catch(error) { started={ok:false,reason:"dispatch_network_error"}; }
   if(!started.ok) {
     await env.DB.prepare("UPDATE telegram_jobs SET status='failed',finished_at=? WHERE job_id=? AND status='queued'").bind(Date.now(),jobId).run();
     await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'error',?)").bind(slug,Date.now()).run();
