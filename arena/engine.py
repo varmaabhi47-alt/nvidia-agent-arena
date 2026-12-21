@@ -177,7 +177,8 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     calls_used = 0
     followup_roles = set()
 
-    # Reserve two requests for final synthesis plus one compact recovery attempt.\n    while pending and calls_used < max_calls - 2:
+    # Reserve two requests for final synthesis plus one compact recovery attempt.
+    while pending and calls_used < max_calls - 2:
         role, task_id = pending.popleft()
         queued.discard(role)
         if role in FINAL_ONLY_ROLES or turns_by_agent[role] >= 2 or (turns_by_agent[role] >= 1 and role not in followup_roles):
