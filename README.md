@@ -48,6 +48,14 @@ The engine validates owners, rejects malformed or duplicate tasks, limits each a
 
 A received contribution is **not proof of completion**. Work packages are marked as needing verification; the team must not describe proposed code, research or tests as executed. The call budget remains a hard ceiling, including the final synthesis.
 
+### Adaptive research orchestration (v2)
+
+- The live mission defaults to **16 NVIDIA inference calls**, with a configurable **20-call hard ceiling** (smaller 6/10/12-call runs remain available).
+- The engine allocates the budget before scheduling: initial specialist turns, a protected retry reserve for failed/incomplete specialists, and a synthesis reserve.
+- The coordinator first synthesizes bounded specialist sections, then integrates those section summaries into the final report. If a section or final synthesis fails, the deterministic fallback preserves the actual specialist transcript without inventing consensus.
+- Every research mission makes a mandatory, read-only scholarly source-acquisition call. The report records its result, and the quality gate fails closed when neither that call nor the indexed research corpus provides a usable source.
+- When cross-field candidates exist, the mechanism engineer is explicitly required to assess each candidate. If any are omitted, one targeted follow-up is queued within the protected recovery allocation.
+
 This is mission-scoped autonomy, not a permanently running agent service. A new mission starts when you trigger it with `@arena` or run the workflow manually. GitHub Actions does not keep a worker alive between missions.
 
 ### Live paper discovery (read-only)
