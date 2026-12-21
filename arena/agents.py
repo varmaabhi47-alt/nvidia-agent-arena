@@ -1,85 +1,65 @@
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import json
+import re
 
 ROLES = {
-    "researcher": "You are the Research Agent. Break the task into key facts, relevant concepts and a structured approach. Label assumptions.",
-    "solver": "You are the Solution Agent. Produce a concrete, practical solution. Explain steps and trade-offs.",
-    "skeptic": "You are the Adversarial Agent. Find hidden assumptions, failure modes, counterexamples and flaws in the task framing.",
-    "verifier": "You are the Verification Agent. Define evidence requirements and tests that could falsify a proposed answer. Never claim tests were run unless evidence is provided.",
+    "researcher": "You are the Research Agent. Explore relevant facts, concepts, mechanisms and possible connections. Label assumptions.",
+    "solver": "You are the Solution Agent. Develop practical approaches, mechanisms and trade-offs.",
+    "skeptic": "You are the Adversarial Agent. Challenge assumptions, find counterexamples and identify failure modes.",
+    "verifier": "You are the Verification Agent. Ask what evidence is needed and propose falsifiable tests. Never claim tests were run without evidence.",
 }
 
-def _parallel_calls(client, jobs):
-    results = {}
-    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-        futures = {pool.submit(client.chat, *args): key for key, args in jobs.items()}
-        for future in as_completed(futures):
-            key = futures[future]
+def run_agent_turn(client, role, task, conversation, model, max_tokens):
+    history = "\n\n".join(
+        f"[{m['from']} -> {m['to']}]\n{m['text']}" for m in conversation[-16:]
+    ) or "(No messages yet. You are opening the conversation.)"
+    system = (
+        ROLES[role] + "\n\nYou are one participant in an open team conversation. "
+        "There are no rounds and no required speaking order. Read the shared transcript, "
+        "then contribute only if you have something useful. You may agree, disagree, ask a "
+        "specific agent a question, share a lead, or stop. You choose who should receive "
+        "your message. Do not invent messages or claim another agent agreed unless the transcript shows it. "
+        "Return ONLY valid JSON with this shape: "
+        '{"message":"your actual message","to":["researcher","solver","skeptic","verifier"]}. '
+        'Use "team" as the only recipient to broadcast to everyone else. Use an empty to array '
+        'if you have nothing more to add or want the conversation to stop. Keep message substantive.'
+    )
+    user = f"TASK:\n{task}\n\nSHARED TEAM TRANSCRIPT:\n{history}\n\nYou are: {role}. What do you want to say, and to whom?"
+    result = client.chat(model, system, user, max_tokens, 0.25)
+    raw = result.get("text", "")
+    parsed = None
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        match = re.search(r"\{.*\}", raw, re.S)
+        if match:
             try:
-                results[key] = {"status": "ok", **future.result()}
-            except Exception as exc:
-                results[key] = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
-    return results
+                parsed = json.loads(match.group(0))
+            except Exception:
+                pass
+    if isinstance(parsed, dict) and isinstance(parsed.get("message"), str):
+        recipients = parsed.get("to", [])
+        if not isinstance(recipients, list):
+            recipients = []
+        recipients = [str(x).lower() for x in recipients]
+        result["message"] = parsed["message"].strip()
+        result["to"] = recipients
+        result["protocol_valid"] = True
+    else:
+        result["message"] = raw.strip()
+        # Recover gracefully from a model ignoring the JSON protocol.
+        result["to"] = ["team"]
+        result["protocol_valid"] = False
+    return result
 
-def run_specialists(client, task, models, max_tokens):
-    missing = [role for role in ROLES if not models.get(role)]
-    if missing:
-        raise ValueError("Missing model IDs for: " + ", ".join(missing))
-    jobs = {
-        role: (models[role], ROLES[role], "TASK:\\n" + task, max_tokens, 0.25)
-        for role in ROLES
-    }
-    return _parallel_calls(client, jobs)
-
-def run_discussion(client, task, drafts, models, max_tokens):
-    """Each specialist reads all first-round replies and sends a second-round response."""
-    jobs = {}
-    for role, own_prompt in ROLES.items():
-        peers = "\\n\\n".join(
-            f"### {peer.upper()} ({item.get('status')})\\n{item.get('text', item.get('error', 'No response'))}"
-            for peer, item in drafts.items() if peer != role
-        )
-        system = (
-            own_prompt + "\\n\\nYou are now in the team's discussion round. "
-            "Engage directly with your peers: name at least one agent you agree or disagree with, "
-            "quote or precisely identify the claim, explain why, revise your own view if warranted, "
-            "and state what evidence would settle remaining disagreement. Do not pretend the agents "
-            "spoke outside the messages provided."
-        )
-        user = (
-            f"TASK:\\n{task}\\n\\nYOUR FIRST-ROUND POSITION:\\n"
-            f"{drafts.get(role, {}).get('text', 'Your first round failed.')}\\n\\n"
-            f"MESSAGES FROM YOUR PEERS:\\n{peers}\\n\\n"
-            "Write your second-round reply to the team. Be specific and candid."
-        )
-        jobs[role] = (models[role], system, user, max_tokens, 0.2)
-    return _parallel_calls(client, jobs)
-
-def run_critic(client, task, drafts, discussion, model, max_tokens):
-    packed = "\\n\\n".join(
-        f"### {role.upper()} FIRST ROUND ({item.get('status')})\\n{item.get('text', item.get('error', ''))}"
-        for role, item in drafts.items()
-    )
-    replies = "\\n\\n".join(
-        f"### {role.upper()} REPLY ({item.get('status')})\\n{item.get('text', item.get('error', ''))}"
-        for role, item in discussion.items()
+def run_coordinator(client, task, conversation, model, max_tokens):
+    transcript = "\n\n".join(
+        f"[{m['from']} -> {m['to']}] ({m['status']})\n{m['text']}" for m in conversation
     )
     return client.chat(
         model,
-        "You are the Critic Agent. Audit both rounds. Identify disagreements, unsupported claims, omissions, whether agents genuinely engaged with peers, and the three most important checks. Be fair and precise.",
-        f"TASK:\\n{task}\\n\\nFIRST-ROUND DRAFTS:\\n{packed}\\n\\nTEAM DISCUSSION:\\n{replies}",
-        max_tokens, 0.15,
-    )
-
-def run_judge(client, task, drafts, discussion, critique, model, max_tokens):
-    def pack(stage):
-        return "\\n\\n".join(
-            f"### {role.upper()}\\n{item.get('text', item.get('error', 'No response'))}"
-            for role, item in stage.items()
-        )
-    return client.chat(
-        model,
-        "You are the Coordinator/Judge Agent. Synthesize supported points, resolve disagreements transparently and do not invent evidence. End with confidence (low/medium/high) and unresolved questions.",
-        f"TASK:\\n{task}\\n\\nFIRST-ROUND SPECIALIST OUTPUTS:\\n{pack(drafts)}"
-        f"\\n\\nSECOND-ROUND TEAM REPLIES:\\n{pack(discussion)}"
-        f"\\n\\nCRITIC REVIEW:\\n{critique.get('text', 'Critic failed')}",
+        "You are the conversation coordinator. Summarize what the agents actually established, "
+        "where they disagree, what remains uncertain, and the strongest next verification step. "
+        "Do not impose a verdict or invent consensus. Clearly distinguish evidence from hypotheses.",
+        f"TASK:\n{task}\n\nFULL CONVERSATION:\n{transcript}",
         max_tokens, 0.15,
     )
