@@ -39,8 +39,8 @@ async function telegramSend(env, chatId, text) {
 }
 
 async function telegramWebhook(request, env) {
-  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET || !env.TELEGRAM_ALLOWED_USER_IDS || !env.DB || !env.ARENA_GITHUB_TOKEN || !env.TELEGRAM_INTERNAL_SECRET) {
-    return json({ error: "Telegram integration is not fully configured." }, 503);
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) {
+    return json({ error: "Telegram bot token and webhook secret are not configured." }, 503);
   }
   if (!await sameSecret(request.headers.get("X-Telegram-Bot-Api-Secret-Token"), env.TELEGRAM_WEBHOOK_SECRET)) {
     return json({ error: "Unauthorized" }, 403);
@@ -50,14 +50,22 @@ async function telegramWebhook(request, env) {
   const message = update && update.message;
   if (!message || !message.chat || !message.from || typeof message.text !== "string") return json({ ok: true });
   if (message.chat.type !== "private") return json({ ok: true });
-  const allowed = env.TELEGRAM_ALLOWED_USER_IDS.split(",").map(x => x.trim()).filter(Boolean);
   const userId = String(message.from.id);
-  if (!allowed.includes(userId)) {
-    try { await telegramSend(env, message.chat.id, "This Arena bot is private. Your Telegram account is not on its access list."); } catch {}
-    return json({ ok: true });
-  }
   const text = message.text.trim();
   if (!text) return json({ ok: true });
+  if (text === "/whoami") {
+    try { await telegramSend(env, message.chat.id, "Your Telegram user ID: " + userId + "\\nAdd this number to TELEGRAM_ALLOWED_USER_IDS in your Cloudflare Worker settings."); } catch {}
+    return json({ ok: true });
+  }
+  const allowed = (env.TELEGRAM_ALLOWED_USER_IDS || "").split(",").map(x => x.trim()).filter(Boolean);
+  if (!allowed.includes(userId)) {
+    try { await telegramSend(env, message.chat.id, allowed.length ? "This Arena bot is private. Your Telegram account is not on its access list." : "The bot owner still needs to finish the private access setup. Send /whoami to retrieve your Telegram user ID."); } catch {}
+    return json({ ok: true });
+  }
+  if (!env.DB || !env.ARENA_GITHUB_TOKEN || !env.TELEGRAM_INTERNAL_SECRET) {
+    try { await telegramSend(env, message.chat.id, "Telegram is authenticated, but the Arena bridge is not fully configured yet."); } catch {}
+    return json({ ok: true });
+  }
   if (text === "/start" || text === "/help") {
     try {
       await telegramSend(env, message.chat.id,
@@ -70,6 +78,7 @@ async function telegramWebhook(request, env) {
     return json({ ok: true });
   }
   if (!env.DB) return json({ error: "Cloudflare D1 binding DB is missing." }, 503);
+  await env.DB.prepare("DELETE FROM telegram_jobs WHERE created_at < ? AND status IN ('completed','failed')").bind(Date.now() - 7 * 24 * 60 * 60 * 1000).run();
   const jobId = crypto.randomUUID();
   const updateId = Number.isSafeInteger(update.update_id) ? update.update_id : null;
   try {
