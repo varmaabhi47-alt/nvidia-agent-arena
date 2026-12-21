@@ -293,8 +293,9 @@ export async function handleAgentInternal(request,env,url) {
   if(request.method==="POST" && url.pathname==="/internal/agents/event") {
     let body;try{body=await request.json()}catch{return json({error:"Invalid JSON"},400)}
     const jobId=String(body.job_id||""), from=String(body.agent||"").toLowerCase();
-    const content=typeof body.text==="string"?body.text.trim():"";
+    const rawContent=typeof body.text==="string"?body.text.trim():"";
     const agentStatus=body.status==="error"?"error":"ok";
+    const content=rawContent || (agentStatus==="error"?"Agent turn failed without a response payload.":"");
     const recipients=Array.isArray(body.to)?[...new Set(body.to.map(x=>String(x).toLowerCase()).filter(x=>AGENT_IDS.includes(x)&&x!==from))].slice(0,12):[];
     if(!/^[0-9a-f-]{36}$/i.test(jobId)||!AGENT_IDS.includes(from)||!content||content.length>3200) return json({error:"Invalid agent event"},400);
     const job=await env.DB.prepare("SELECT chat_id,status FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
