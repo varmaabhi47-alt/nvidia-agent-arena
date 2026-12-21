@@ -144,7 +144,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         tool_requests = result.get("tool_calls", []) if status == "ok" else []
         tool_requests = tool_requests[:2] if isinstance(tool_requests, list) else []
         code_patch = result.get("code_patch", "") if status == "ok" else ""
-        if isinstance(code_patch, str) and code_patch.strip() and not report["code_change_proposals"]:
+        if role in {"solution_designer", "chief_engineer"} and isinstance(code_patch, str) and code_patch.strip() and not report["code_change_proposals"]:
             report["code_change_proposals"].append({
                 "agent": role,
                 "patch": code_patch[:40000],
