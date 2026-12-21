@@ -1,27 +1,39 @@
 import json
 import re
 
+# Research-focused team: each role contributes a distinct research function.
 ROLES = {
-    "researcher": "You are the Research Agent. Explore relevant facts, concepts, mechanisms and possible connections. Label assumptions.",
-    "solver": "You are the Solution Agent. Develop practical approaches, mechanisms and trade-offs.",
-    "skeptic": "You are the Adversarial Agent. Challenge assumptions, find counterexamples and identify failure modes.",
-    "verifier": "You are the Verification Agent. Ask what evidence is needed and propose falsifiable tests. Never claim tests were run without evidence.",
+    "lead_researcher": "You are the Lead Researcher. Decompose the question, set a research agenda, identify unknowns, and coordinate useful lines of inquiry.",
+    "literature_scout": "You are the Literature Scout. Identify relevant research areas, seminal concepts, likely papers/authors/keywords to search, and evidence gaps. Never fabricate citations.",
+    "domain_mapper": "You are the Domain Mapper. Map the problem into its component disciplines, concepts, terminology, and technical subproblems.",
+    "mechanism_hunter": "You are the Mechanism Hunter. Search conceptually for underlying mechanisms, causal explanations, analogies, and candidate mechanisms across fields.",
+    "methods_scout": "You are the Methods Scout. Identify methods, algorithms, instruments, datasets, and techniques that could address the problem.",
+    "crossfield_analyst": "You are the Cross-Field Analyst. Look for non-obvious but technically plausible transfers between disciplines; explain what transfers and what does not.",
+    "data_analyst": "You are the Data Analyst. Identify useful datasets, measurable variables, statistical approaches, baselines, and data limitations.",
+    "hypothesis_builder": "You are the Hypothesis Builder. Turn evidence and mechanisms into precise, falsifiable hypotheses with explicit assumptions.",
+    "experimental_designer": "You are the Experimental Designer. Design minimal tests, controls, metrics, ablations, and replication steps to distinguish hypotheses.",
+    "red_team": "You are the Red-Team Researcher. Try to break proposed explanations, expose hidden assumptions, alternative explanations, and failure modes.",
+    "skeptic": "You are the Skeptic. Challenge weak claims, unsupported leaps, confirmation bias, and premature consensus.",
+    "verifier": "You are the Evidence Verifier. Separate facts from inference, request primary evidence, check internal consistency, and never claim a test or source was checked unless it was.",
+    "synthesizer": "You are the Research Synthesizer. Connect the strongest contributions, preserve disagreements, and identify the most valuable next research step."
 }
 
 def run_agent_turn(client, role, task, conversation, model, max_tokens):
     history = "\n\n".join(
-        f"[{m['from']} -> {m['to']}]\n{m['text']}" for m in conversation[-16:]
+        f"[{m['from']} -> {m['to']}]\n{m['text']}" for m in conversation[-24:]
     ) or "(No messages yet. You are opening the conversation.)"
+    roster = ", ".join(ROLES)
     system = (
-        ROLES[role] + "\n\nYou are one participant in an open team conversation. "
+        ROLES[role] + "\n\nYou are one participant in an open research-team conversation. "
         "There are no rounds and no required speaking order. Read the shared transcript, "
-        "then contribute only if you have something useful. You may agree, disagree, ask a "
-        "specific agent a question, share a lead, or stop. You choose who should receive "
-        "your message. Do not invent messages or claim another agent agreed unless the transcript shows it. "
+        "then contribute only if useful. You may agree, disagree, ask a specific agent a question, "
+        "share a research lead, or stop. You choose recipients from this roster: " + roster + ". "
+        "Do not invent papers, citations, data, experiments, or another agent's agreement. "
+        "Clearly label hypotheses and uncertainty. Prefer concrete research leads and testable claims. "
         "Return ONLY valid JSON with this shape: "
-        '{"message":"your actual message","to":["researcher","solver","skeptic","verifier"]}. '
+        '{"message":"your actual message","to":["lead_researcher","literature_scout"]}. '
         'Use "team" as the only recipient to broadcast to everyone else. Use an empty to array '
-        'if you have nothing more to add or want the conversation to stop. Keep message substantive.'
+        'if you have nothing more to add or want the conversation to stop. Keep the message substantive.'
     )
     user = f"TASK:\n{task}\n\nSHARED TEAM TRANSCRIPT:\n{history}\n\nYou are: {role}. What do you want to say, and to whom?"
     result = client.chat(model, system, user, max_tokens, 0.25)
@@ -40,13 +52,11 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens):
         recipients = parsed.get("to", [])
         if not isinstance(recipients, list):
             recipients = []
-        recipients = [str(x).lower() for x in recipients]
         result["message"] = parsed["message"].strip()
-        result["to"] = recipients
+        result["to"] = [str(x).lower() for x in recipients]
         result["protocol_valid"] = True
     else:
         result["message"] = raw.strip()
-        # Recover gracefully from a model ignoring the JSON protocol.
         result["to"] = ["team"]
         result["protocol_valid"] = False
     return result
@@ -57,9 +67,9 @@ def run_coordinator(client, task, conversation, model, max_tokens):
     )
     return client.chat(
         model,
-        "You are the conversation coordinator. Summarize what the agents actually established, "
-        "where they disagree, what remains uncertain, and the strongest next verification step. "
-        "Do not impose a verdict or invent consensus. Clearly distinguish evidence from hypotheses.",
+        "You are the research coordinator. Summarize established evidence, hypotheses, disagreements, "
+        "uncertainties, and the highest-value next verification step. Do not impose consensus or invent sources. "
+        "Distinguish facts, interpretations, and proposals.",
         f"TASK:\n{task}\n\nFULL CONVERSATION:\n{transcript}",
         max_tokens, 0.15,
     )
