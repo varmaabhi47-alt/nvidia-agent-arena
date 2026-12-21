@@ -6,7 +6,7 @@ from collections import deque
 from datetime import datetime, timezone
 
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
-from .research import (search_papers, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context)
+from .research import (search_papers, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context)
 from .internet import execute_tool_call, TOOL_CATALOG
 from .evaluation import evaluate_report
 
@@ -159,6 +159,8 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     research_result["followup_errors"] = followup.get("errors", [])
     gap_links = []
     followup_papers = merged_papers[len(primary_papers):]
+    for index, paper in enumerate(followup_papers, len(primary_papers) + 1):
+        paper["reference"] = f"R{index}"
     for gap in gaps:
         ranked = rank_gap_method_candidates(gap, followup_papers, top_k=3)
         candidates = [{
@@ -169,9 +171,11 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
         } for item in ranked]
         gap_links.append({"gap_id": gap["gap_id"], "candidate_papers": candidates})
     research_result["gap_method_links"] = gap_links
+    cross_field_candidates = discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k=5)
+    research_result["cross_field_candidates"] = cross_field_candidates
     retrieval_query = task + " " + " ".join(gap.get("statement", "") for gap in gaps)
     research_result["retrieved_passages"] = retrieve_abstract_passages(retrieval_query, merged_papers)
-    research_context = format_research_context(research_result) + "\n\n" + format_gap_research_context(gaps, gap_links)
+    research_context = (format_research_context(research_result) + "\n\n" + format_gap_research_context(gaps, gap_links) + "\n\n" + format_cross_field_context(cross_field_candidates))
     report = {
         "task": task,
         "research": research_result,
