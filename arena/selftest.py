@@ -625,8 +625,8 @@ def test_failed_specialist_recovery_is_targeted_and_budgeted():
     assert 'pending.append((role, task_id))' in source
     assert 'max_repair_attempts=0' in source
     assert 'transfer-assessment-recovery' in source
-    assert 'pending.appendleft((role, "transfer-assessment-recovery"))' in source
-    assert 'MANDATORY TARGETED RECOVERY' in source
+    assert 'pending.appendleft((assessor, recovery_task))' in source
+    assert 'MANDATORY SINGLE-CANDIDATE RECOVERY' in source
     assert 'specialist_recovery_reserve' in source
     assert '"transport_attempts": attempts' in source
 
