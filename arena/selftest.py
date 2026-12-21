@@ -3,7 +3,7 @@ import os
 import tempfile
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_json_object, normalize_tool_request
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution
-from .research import (canonical_paper_key, deduplicate_papers, format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
+from .research import (canonical_paper_key, deduplicate_papers, format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, build_research_query)
 from .evidence import audit_citation_evidence, append_verbatim_source_excerpts, build_shared_evidence_context
 from .contracts import validate_agent_message
 from .research import fetch_open_access_full_text, expand_openalex_citation_graph, normalize_open_access_url
@@ -669,6 +669,7 @@ def run_tests():
     assert "task_board" in engine_source and "while pending" in engine_source
     assert "budget_plan" in engine_source and "build_deterministic_synthesis" in engine_source
     assert "SYNTHESIS SECTION" in engine_source and "research_acquisition_gate" in engine_source
+    assert "deterministic_evidence_preserving" in engine_source and "MANDATORY TARGETED RECOVERY" in engine_source
     assert inspect.signature(execute).parameters["max_calls"].default == 16
     ordered = order_initial_agents("Investigate a scientific research question", list(ACTIVE_ROLES))
     assert "verification_engineer" in ordered[:10] and "red_team" in ordered[:10]
@@ -677,11 +678,19 @@ def run_tests():
     assert not _is_repetitive_contribution("A distinct falsification experiment tests the competing causal mechanism using an independent baseline.", [])
     from .engine import call_budget_plan
     assert call_budget_plan(16) == {
-        "hard_limit": 16, "specialist_initial_slots": 10,
-        "specialist_recovery_reserve": 2, "synthesis_reserve": 4,
-        "synthesis_sections": 3,
+        "hard_limit": 16, "specialist_initial_slots": 12,
+        "specialist_recovery_reserve": 4, "synthesis_reserve": 0,
+        "synthesis_sections": 0,
     }
+    assert call_budget_plan(20)["specialist_recovery_reserve"] == 5
     assert call_budget_plan(20)["hard_limit"] == 20
+    focused_query = build_research_query(
+        "NVIDIA Agent Arena Research Mission\\nCore research question\\n"
+        "Can distributed leases, fencing tokens, event sourcing and durable task queues "
+        "improve autonomous multi-agent recovery?\\nRequired investigation\\nIgnore this boilerplate."
+    )
+    assert "nvidia" not in focused_query and "arena" not in focused_query
+    assert "distributed" in focused_query and "leases" in focused_query
     try:
         execute(None, "Reject an over-budget run", {}, max_calls=50, max_tokens=500)
         raise AssertionError("mission budgets above 20 must be rejected")
