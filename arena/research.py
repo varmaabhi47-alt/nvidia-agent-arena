@@ -16,6 +16,10 @@ STOP = {
     "design", "does", "find", "from", "give", "help", "into", "make", "need",
     "our", "paper", "papers", "please", "research", "should", "that", "their",
     "them", "then", "there", "these", "this", "those", "using", "what", "when",
+    "investigate", "difficult", "problem", "identify", "leads", "challenge",
+    "assumptions", "propose", "falsifiable", "tests", "test", "ideas", "solutions",
+    "candidate", "candidates", "relevant", "initial", "first", "concrete", "specific",
+    "explore", "understand", "analyze", "analysis", "possible", "approach", "approaches",
     "where", "which", "with", "would", "your", "agent", "agents", "system",
 }
 
@@ -45,8 +49,8 @@ def search_papers(task, per_source=5):
     """Return up to per_source records from each public source; failures are non-fatal."""
     query = _clean(task, 220)
     terms = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", query.lower()) if w not in STOP]
-    if not query or not terms:
-        return {"papers": [], "errors": ["No usable research terms were found."]}
+    if not query or len(terms) < 2:
+        return {"papers": [], "errors": ["No sufficiently specific domain terms were found; broad/generic missions are not searched to avoid irrelevant paper matches."], "query_terms": terms}
 
     papers, errors = [], []
     # OpenAlex public API. Abstracts are reconstructed from its inverted index.
@@ -100,7 +104,8 @@ def search_papers(task, per_source=5):
         if key and key not in seen and paper.get("title"):
             seen.add(key)
             unique.append(paper)
-    return {"papers": unique[:10], "errors": errors, "query_terms": terms[:10]}
+    return {"papers": unique[:10], "errors": errors, "query_terms": terms[:10],
+            "retrieval_scope": "public metadata and abstracts only; no full-text review or source-quality endorsement"}
 
 def format_research_context(result):
     papers = result.get("papers", [])
