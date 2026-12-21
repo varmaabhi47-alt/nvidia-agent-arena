@@ -6,7 +6,7 @@ from collections import deque
 from datetime import datetime, timezone
 
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
-from .research import search_papers, format_research_context
+from .research import search_papers, format_research_context, retrieve_abstract_passages
 from .internet import execute_tool_call, TOOL_CATALOG
 from .evaluation import evaluate_report
 
@@ -143,6 +143,7 @@ def execute(client, task, models, max_calls=50, max_tokens=500):
     started = time.perf_counter()
     model = models.get("mission_commander") or next(iter(models.values()))
     research_result = search_papers(task, per_source=5)
+    research_result["retrieved_passages"] = retrieve_abstract_passages(task, research_result.get("papers", []))
     research_context = format_research_context(research_result)
     report = {
         "task": task,
