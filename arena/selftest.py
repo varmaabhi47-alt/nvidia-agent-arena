@@ -1,5 +1,5 @@
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
-from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists
+from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
 from .research import format_research_context
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
@@ -43,6 +43,7 @@ def run_tests():
     assert resolve_initial_agents("@team discuss this") == list(ACTIVE_ROLES)
     assert "integration_synthesizer" not in ACTIVE_ROLES
     assert required_specialists("Implement a bug fix in the code") == ["solution_designer", "test_engineer", "verification_engineer", "red_team"]
+    assert order_initial_agents("Implement a patch", ["mission_commander", *ACTIVE_ROLES[1:]])[:5] == ["mission_commander", "solution_designer", "test_engineer", "verification_engineer", "red_team"]
     assert required_specialists("Please implement a narrow patch")
     assert required_specialists("Research this scientific question") == []
     assert resolve_initial_agents("@literature_scout find papers") == ["science_intelligence"]
