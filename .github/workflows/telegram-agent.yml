@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
+    inputs:
+      register_webhook:
+        description: "Register Telegram webhook after Worker secrets are configured"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,8 +27,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Register Telegram webhook
+        if: inputs.register_webhook == true
+        env:
+          ARENA_WORKER_URL: https://nvidia-agent-arena-chat.varmaabhi47.workers.dev
+          TELEGRAM_INTERNAL_SECRET: ${{ secrets.TELEGRAM_INTERNAL_SECRET }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request
+          req = urllib.request.Request(
+              os.environ["ARENA_WORKER_URL"].rstrip("/") + "/internal/telegram/register",
+              data=b"{}", method="POST",
+              headers={"Authorization": "Bearer " + os.environ["TELEGRAM_INTERNAL_SECRET"], "Content-Type": "application/json"}
+          )
+          with urllib.request.urlopen(req, timeout=30) as response:
+              result = json.loads(response.read().decode())
+          if not result.get("ok"):
+              raise SystemExit("Telegram webhook registration failed.")
+          PY
       - name: Claim one private queued mission
         id: claim
+        if: inputs.register_webhook != true
         env:
           ARENA_WORKER_URL: https://nvidia-agent-arena-chat.varmaabhi47.workers.dev
           TELEGRAM_INTERNAL_SECRET: ${{ secrets.TELEGRAM_INTERNAL_SECRET }}
