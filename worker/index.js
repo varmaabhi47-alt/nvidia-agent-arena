@@ -429,12 +429,7 @@ async function telegramInternal(request, env, url) {
     return json({ ok: true, reclaimable: true });
   }
   if (request.method === "GET" && url.pathname === "/internal/telegram/job") {
-    const jobId = url.searchParams.get("id") || "";
-    if (!/^[0-9a-f-]{36}$/i.test(jobId)) return json({ error: "Invalid job ID." }, 400);
-    const row = await env.DB.prepare("SELECT job_id, task, status FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
-    if (!row || row.status !== "queued") return json({ error: "Job not found or already claimed." }, 404);
-    await env.DB.prepare("UPDATE telegram_jobs SET status='running' WHERE job_id=? AND status='queued'").bind(jobId).run();
-    return json({ job_id: row.job_id, task: row.task });
+    return json({ error: "Direct job claims are disabled; use the leased /internal/telegram/next endpoint." }, 410);
   }
   if (request.method === "POST" && url.pathname === "/internal/telegram/progress") {
     let body;
