@@ -501,9 +501,11 @@ def test_quality_benchmark_fixture():
     with open("eval/quality_benchmark.jsonl", encoding="utf-8") as handle:
         cases = [json.loads(line) for line in handle if line.strip()]
     ids = {case["id"] for case in cases}
-    assert len(cases) == 6
+    assert len(cases) == 8
     assert {"participation_all_success", "participation_one_failed", "metric_target",
-            "metric_achieved_unverified", "metric_estimate", "metric_no_number"} == ids
+            "metric_achieved_unverified", "metric_estimate", "metric_no_number",
+            "regression_pydantic_missing_derivation_and_refs",
+            "regression_fulltext_url_and_evidence_distribution"} == ids
 
 
 def test_ranked_abstract_passage_retrieval():
