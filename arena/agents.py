@@ -148,7 +148,7 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         "State one concrete finding, evidence or assumptions, deliverable and next action. "
         "Keep the message concise (45 words maximum), route to at most two specialists, "
         "and use empty arrays when no tool, task or assessment is justified. "
-        "For mechanism_engineer, assess every supplied cross-field candidate. "
+        "For mechanism_engineer, assess every supplied cross-field candidate separately, using its exact gap_id, source_reference, and method_reference. Return one structured transfer_assessment per candidate; never silently omit a candidate. If the evidence is insufficient, state that limitation in the assessment and use confidence unknown rather than inventing support. "
         "For other roles, return zero or one assessment. "
         "Never invent sources, excerpts, equations, test results, implementation or consensus. "
         "Use exact [R#] citations. For every paper-based factual claim, add a separate line " 
