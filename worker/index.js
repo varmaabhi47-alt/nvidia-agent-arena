@@ -310,6 +310,23 @@ async function telegramInternal(request, env, url) {
     await env.DB.prepare("UPDATE telegram_jobs SET status='running' WHERE job_id=? AND status='queued'").bind(jobId).run();
     return json({ job_id: row.job_id, task: row.task });
   }
+  if (request.method === "POST" && url.pathname === "/internal/telegram/progress") {
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON." }, 400); }
+    const jobId = String(body.job_id || "");
+    const agent = typeof body.agent === "string" ? body.agent.slice(0, 80) : "Agent";
+    const message = typeof body.text === "string" ? body.text.trim() : "";
+    if (!/^[0-9a-f-]{36}$/i.test(jobId) || !message) return json({ error: "Invalid progress event." }, 400);
+    const row = await env.DB.prepare("SELECT chat_id, status FROM telegram_jobs WHERE job_id=?").bind(jobId).first();
+    if (!row || row.status !== "running") return json({ error: "Job not active." }, 404);
+    try {
+      const topic = await env.DB.prepare("SELECT thread_id FROM arena_job_topics WHERE job_id=?").bind(jobId).first();
+      await telegramSend(env, row.chat_id, "🧪 " + agent.replace(/_/g, " ").toUpperCase() + "\\n\\n" + message, topic && topic.thread_id);
+      return json({ ok: true });
+    } catch (error) {
+      return json({ error: "Telegram progress delivery failed." }, 502);
+    }
+  }
   if (request.method === "POST" && url.pathname === "/internal/telegram/reply") {
     let body;
     try { body = await request.json(); } catch { return json({ error: "Invalid JSON." }, 400); }
