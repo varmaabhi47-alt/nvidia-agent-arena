@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, integration/telegram-mesh-grounded-engine]
   pull_request:
-    branches: [main]
+    branches: [main, integration/telegram-mesh-grounded-engine]
   workflow_dispatch:
     inputs:
       task:
