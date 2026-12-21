@@ -56,6 +56,7 @@ jobs:
           db.executescript(open("worker/agent-comms-schema.sql", encoding="utf-8").read())
           db.executescript(open("worker/agent-event-idempotency.sql", encoding="utf-8").read())
           db.executescript(open("worker/agent-observability.sql", encoding="utf-8").read())
+          db.executescript(open("worker/agent-mission-recovery.sql", encoding="utf-8").read())
           db.execute("INSERT INTO agent_runtime_metrics(agent_id,events_total,errors_total,latency_ms_total,last_model,last_event_at) VALUES(?,?,?,?,?,?)", ("red_team", 1, 1, 250, "mock-model", 100))
           assert db.execute("SELECT errors_total FROM agent_runtime_metrics WHERE agent_id='red_team'").fetchone()[0] == 1
           db.execute("INSERT INTO telegram_delivery_attempts(attempt_id,job_id,channel,attempt_number,outcome,error,latency_ms,created_at) VALUES(?,?,?,?,?,?,?,?)", ("a1", "job", "final", 1, "failed", "timeout", 100, 100))
