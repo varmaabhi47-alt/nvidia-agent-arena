@@ -113,7 +113,7 @@ jobs:
         run: |
           python -m arena.cli selftest
           python - <<'PY'
-          import glob, json, os, subprocess, sys, urllib.request
+          import glob, json, os, subprocess, sys, time, urllib.error, urllib.request
           with open("telegram-task.json", encoding="utf-8") as handle:
               job = json.load(handle)
           job_id, task = job["job_id"], job["task"]
@@ -132,7 +132,6 @@ jobs:
           event_sequence = 0
 
           def post_agent_event(payload):
-              import time
               data = json.dumps(payload).encode()
               for attempt in range(4):
                   req = urllib.request.Request(
