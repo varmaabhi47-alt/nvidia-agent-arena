@@ -163,19 +163,19 @@ jobs:
                       detail = str(final.get("error") or "Coordinator returned an empty synthesis.")[:900]
                       answer = "The research agents ran, but the final synthesis failed: " + detail + "\n\nCheck the linked GitHub Actions run for full diagnostics."
                   else:
-                  papers = report.get("research", {}).get("papers", [])[:4]
-                  refs = "\n\nResearch leads:\n" + "\n".join(
-                      "[R%d] %s — %s" % (i + 1, p.get("title", "Untitled"), p.get("url", ""))
-                      for i, p in enumerate(papers)
-                  ) if papers else ""
-                  diagnostics = report.get("quality_diagnostics", {})
-                  checks = "\n\nProcess checks: %s/%s passed. NVIDIA calls: %s." % (
-                      diagnostics.get("passed", "?"), diagnostics.get("total", "?"),
-                      report.get("calls_attempted", "?")
-                  )
-                  answer = summary + refs + checks
-                  if report.get("code_change_proposals"):
-                      answer += "\n\nA code patch was proposed but not applied automatically."
+                      papers = report.get("research", {}).get("papers", [])[:4]
+                      refs = "\n\nResearch leads:\n" + "\n".join(
+                          "[R%d] %s — %s" % (i + 1, p.get("title", "Untitled"), p.get("url", ""))
+                          for i, p in enumerate(papers)
+                      ) if papers else ""
+                      diagnostics = report.get("quality_diagnostics", {})
+                      checks = "\n\nProcess checks: %s/%s passed. NVIDIA calls: %s." % (
+                          diagnostics.get("passed", "?"), diagnostics.get("total", "?"),
+                          report.get("calls_attempted", "?")
+                      )
+                      answer = summary + refs + checks
+                      if report.get("code_change_proposals"):
+                          answer += "\n\nA code patch was proposed but not applied automatically."
               try:
                   delivery = send({"job_id": job_id, "text": answer[:3900]})
                   if not delivery.get("ok"):
