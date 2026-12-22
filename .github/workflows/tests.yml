@@ -13,7 +13,7 @@ on:
         type: string
         # No generic default: require a specific user-supplied research question.
       max_calls:
-        description: "Hard ceiling for total NVIDIA calls, including final summary"
+        description: "Hard ceiling for total NVIDIA inference requests, including repair and recovery"
         required: true
         type: choice
         options: ["20", "16", "12", "10", "6"]
