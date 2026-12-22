@@ -179,15 +179,18 @@ def validate_agent_message(value, role=None):
                 }
                 valid = False
                 if is_list:
-                    valid = isinstance(field_value, list) and 1 <= len(field_value) <= 8 and all(
-                        isinstance(entry, str) and (len(entry.strip()) >= 3 or _limitation(entry.strip()))
-                        for entry in field_value
-                    )
-                    if name == "evidence_refs" and valid:
-                        valid = (
+                    if name == "evidence_refs":
+                        valid = isinstance(field_value, list) and 1 <= len(field_value) <= 8 and all(
+                            isinstance(entry, str) for entry in field_value
+                        ) and (
                             (len(field_value) == 1 and _limitation(field_value[0])) or
                             (len(field_value) >= 2 and len(set(field_value)) == len(field_value) and
                              all(entry.startswith("R") and entry[1:].isdigit() for entry in field_value))
+                        )
+                    else:
+                        valid = isinstance(field_value, list) and 1 <= len(field_value) <= 8 and all(
+                            isinstance(entry, str) and (len(entry.strip()) >= 3 or _limitation(entry.strip()))
+                            for entry in field_value
                         )
                 else:
                     valid = _valid_text(field_value, 8)
