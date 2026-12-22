@@ -61,6 +61,79 @@ def test_financial_research_tools_are_bounded_read_only():
     except ValueError:
         pass
 
+
+def test_sec_filings_insider_fundamentals_macro_and_transcript_tools():
+    from . import internet
+    companyfacts = {
+        "entityName": "Example Corporation",
+        "facts": {"us-gaap": {
+            "RevenueFromContractWithCustomerExcludingAssessedTax": {
+                "units": {"USD": [{"val": 123456, "start": "2026-01-01", "end": "2026-09-30",
+                                   "filed": "2026-11-01", "form": "10-Q", "fy": 2026, "fp": "Q3",
+                                   "accn": "0000320193-26-000001"}]}
+            },
+            "NetIncomeLoss": {"units": {"USD": [{"val": 23456, "start": "2026-01-01", "end": "2026-09-30",
+                "filed": "2026-11-01", "form": "10-Q", "fy": 2026, "fp": "Q3", "accn": "0000320193-26-000001"}]}}
+        }}
+    }
+    submissions = {
+        "name": "Example Corporation",
+        "filings": {"recent": {
+            "form": ["4", "10-Q", "8-K"], "accessionNumber": [
+                "0000320193-26-000002", "0000320193-26-000001", "0000320193-26-000003"
+            ],
+            "filingDate": ["2026-12-20", "2026-11-01", "2026-10-10"],
+            "reportDate": ["2026-12-19", "2026-09-30", "2026-10-09"],
+            "primaryDocument": ["xslF345X05/doc4.xml", "q3.htm", "current.htm"],
+            "primaryDocDescription": ["FORM 4", "Quarterly report", "Current report"]
+        }}
+    }
+    form4 = b"""<?xml version="1.0"?><ownershipDocument>
+      <reportingOwner><reportingOwnerId><rptOwnerName>Jane Example</rptOwnerName></reportingOwnerId></reportingOwner>
+      <nonDerivativeTable><nonDerivativeTransaction>
+      <securityTitle><value>Common Stock</value></securityTitle>
+      <transactionDate><value>2026-12-19</value></transactionDate>
+      <transactionCoding><transactionCode>P</transactionCode></transactionCoding>
+      <transactionAmounts><transactionShares><value>100</value></transactionShares>
+      <transactionPricePerShare><value>200.00</value></transactionPricePerShare>
+      <transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts>
+      </nonDerivativeTransaction></nonDerivativeTable></ownershipDocument>"""
+    macro = b"observation_date,DGS10\n2026-12-19,4.12\n2026-12-20,4.15\n"
+    news = {"articles": [{"title": "Example Q3 earnings call transcript", "url": "https://example.org/transcript",
+                          "domain": "example.org", "seendate": "20261220T120000Z"}]}
+    with patch.object(internet, "_get", side_effect=[
+        (json.dumps(companyfacts).encode(), "https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json"),
+        (json.dumps(submissions).encode(), "https://data.sec.gov/submissions/CIK0000320193.json"),
+        (json.dumps(submissions).encode(), "https://data.sec.gov/submissions/CIK0000320193.json"),
+        (form4, "https://www.sec.gov/Archives/edgar/data/320193/000032019326000002/xslF345X05/doc4.xml"),
+        (macro, "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10"),
+        (json.dumps(news).encode(), "https://api.gdeltproject.org/api/v2/doc/doc")
+    ]):
+        facts = execute_tool_call({"name": "sec_company_facts", "arguments": {"cik": "320193"}})
+        filings = execute_tool_call({"name": "sec_filings", "arguments": {"cik": "320193", "forms": ["10-Q", "8-K"]}})
+        insiders = execute_tool_call({"name": "sec_insider_transactions", "arguments": {"cik": "320193"}})
+        macro_result = execute_tool_call({"name": "macro_economic_series", "arguments": {"indicator": "DGS10", "range": "1y"}})
+        transcripts = execute_tool_call({"name": "search_earnings_call_transcripts", "arguments": {"company": "Example Corporation"}})
+    assert facts["company"] == "Example Corporation"
+    assert facts["facts"]["revenue"]["observations"][0]["value"] == 123456
+    assert [x["form"] for x in filings["filings"]] == ["10-Q", "8-K"]
+    assert insiders["insider_filings"][0]["owner"] == "Jane Example"
+    assert insiders["insider_filings"][0]["transactions"][0]["transaction_code"] == "P"
+    assert macro_result["observations"][-1]["value"] == 4.15
+    assert transcripts["results"][0]["url"] == "https://example.org/transcript"
+    assert {"sec_company_facts", "sec_filings", "sec_insider_transactions",
+            "macro_economic_series", "search_earnings_call_transcripts"} <= set(TOOL_CATALOG)
+    for name, args in [
+        ("macro_economic_series", {"indicator": "UNKNOWN"}),
+        ("sec_filings", {"cik": "320193", "limit": 99}),
+        ("sec_insider_transactions", {"cik": "320193", "limit": 6}),
+    ]:
+        try:
+            execute_tool_call({"name": name, "arguments": args})
+            raise AssertionError(name + " must reject invalid bounds or symbols.")
+        except ValueError:
+            pass
+
 def test_nvidia_client_single_budgeted_call():
     class FakeCompletions:
         def __init__(self):
@@ -790,6 +863,7 @@ def test_failed_specialist_recovery_is_targeted_and_budgeted():
     assert '"transport_attempts": attempts' in source
 
 def run_tests():
+    test_sec_filings_insider_fundamentals_macro_and_transcript_tools()
     test_cross_source_paper_identity_deduplication()
     test_arxiv_search_relaxes_once_when_strict_query_is_empty()
     test_scholarly_search_uses_bounded_provider_fallbacks()
