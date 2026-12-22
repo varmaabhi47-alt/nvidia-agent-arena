@@ -76,7 +76,7 @@ def test_pydantic_client_single_budgeted_call():
                     with patch.object(openai_compatible, "OpenAICompatibleProvider", lambda *a, **k: object()):
                         from .pydantic_client import NvidiaPydanticClient
                         client = NvidiaPydanticClient("test-key", "https://example.invalid/v1")
-                        result = client.chat("test-model", "Return ONLY compact valid JSON", "user", 700, 0.1, reasoning_budget=128)
+                        result = client.chat("test-model", "Return ONLY one valid JSON object with this exact top-level shape", "user", 700, 0.1, reasoning_budget=128)
 
     assert calls["run"] == 1 and calls["closed"] == 1
     assert result["text"] == "adapter works"
