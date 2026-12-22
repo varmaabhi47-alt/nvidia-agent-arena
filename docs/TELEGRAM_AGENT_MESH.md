@@ -35,7 +35,7 @@ Set `AGENT_BOTS_JSON` as a Worker secret. It must be a JSON object keyed by the 
 }
 ```
 
-Repeat for all 13 roles. Never commit this JSON, paste tokens into issues, or send tokens in ChatGPT. Keep the existing `TELEGRAM_ALLOWED_USER_IDS`, `TELEGRAM_INTERNAL_SECRET`, `ARENA_GITHUB_TOKEN`, and D1 binding `DB`. Set `ARENA_RUNNER_REF=main` after merging this branch; while testing the feature branch, set it to `feature/telegram-agent-mesh`.
+Repeat for all 13 roles. Never commit this JSON, paste tokens into issues, or send tokens in ChatGPT. Keep the existing `TELEGRAM_ALLOWED_USER_IDS`, `TELEGRAM_INTERNAL_SECRET`, `ARENA_GITHUB_TOKEN`, and D1 binding `DB`. Set `ARENA_RUNNER_REF=integration/pr6-pr7-arena` while testing PR #8. After the integration is merged to `main`, change it to `main`.
 
 ## D1 migration and webhook registration
 
