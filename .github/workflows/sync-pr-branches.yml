@@ -72,8 +72,8 @@ jobs:
             exit 1
           fi
           echo "Merge completed with incoming-base preference only for overlapping conflict hunks."
-          # Keep integration-only recovery regression tests aligned with the code they test.
-          git checkout "$INTEGRATION_HEAD" -- arena/selftest.py
+          # Keep integration-only tests and workflow configuration aligned with the integration branch.
+          git checkout "$INTEGRATION_HEAD" -- arena/selftest.py .github/workflows/tests.yml
           python -m pip install -r requirements.txt
           python -m arena.cli selftest
           node --check worker/index.js
