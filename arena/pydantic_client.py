@@ -51,7 +51,7 @@ class NvidiaPydanticClient:
                     "extra_body": {
                         "reasoning_budget": reasoning_budget,
                         **({"response_format": {"type": "json_object"}}
-                           if "Return ONLY one valid JSON object" in system else {}),
+                           if output_schema is None and "Return ONLY one valid JSON object" in system else {}),
                     },
                 },
             )
