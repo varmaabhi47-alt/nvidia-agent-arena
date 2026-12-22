@@ -11,6 +11,7 @@ from .internet import execute_tool_call, TOOL_CATALOG
 from .evaluation import evaluate_report, enforce_evidence_first_summary
 from .evidence import append_verbatim_source_excerpts, build_shared_evidence_context
 from .contracts import merge_assessment_contributions, ROLE_ASSESSMENT_MODELS, ROLE_FIELDS
+from .candidate_gate import build_candidate_packets
 
 
 ACTIVE_ROLES = tuple(role for role in ROLES if role != "integration_synthesizer")
@@ -343,6 +344,15 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
     research_result["retrieved_passages"] = retrieve_abstract_passages(retrieval_query, merged_papers)
     research_context = (format_research_context(research_result) + "\n\n" + format_gap_research_context(gaps, gap_links) + "\n\n" + format_cross_field_context(cross_field_candidates) + "\n\n" + format_transfer_prior_art_context(prior_art_audit))
     shared_evidence_context, shared_evidence_registry = build_shared_evidence_context(merged_papers, max_refs=12)
+    candidate_gate = build_candidate_packets(
+        cross_field_candidates, gaps, merged_papers,
+        task_query=build_research_query(task),
+        evidence_registry=shared_evidence_registry,
+    )
+    research_result["candidate_packets"] = candidate_gate["packets"]
+    research_result["candidate_packet_gate"] = {
+        key: value for key, value in candidate_gate.items() if key != "packets"
+    }
     if shared_evidence_context:
         research_context += "\n\n" + shared_evidence_context
     report = {
@@ -402,9 +412,13 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
     # When research has produced transfer candidates, the three accountable
     # assessors must receive first-turn slots before general organization roles.
     # Otherwise the budget can be spent on coordination while assessors are deferred.
-    initial_roles = prioritize_transfer_assessors(
-        initial_roles, report.get("research", {}).get("cross_field_candidates", [])
-    )
+    candidate_packets = report.get("research", {}).get("candidate_packets", [])
+    initial_roles = prioritize_transfer_assessors(initial_roles, candidate_packets)
+    if not candidate_packets:
+        initial_roles = [role for role in initial_roles if role not in ROLE_ASSESSMENT_MODELS]
+        report["coordination"]["transfer_assessment_gate"] = (
+            "blocked: no complete, task-aligned candidate packet passed deterministic validation"
+        )
     # Initial specialist allocation excludes protected retry and synthesis reserves.
     agent_call_slots = budget_plan["specialist_initial_slots"]
     scheduled_roles = initial_roles[:agent_call_slots]
@@ -458,6 +472,11 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
     while pending and calls_used < max_calls - budget_plan["synthesis_reserve"]:
         role, task_id = pending.popleft()
         queued.discard(role)
+        if role in ROLE_ASSESSMENT_MODELS and not report.get("research", {}).get("candidate_packets"):
+            report["coordination"].setdefault("skipped_agents_missing_candidate_packet", [])
+            if role not in report["coordination"]["skipped_agents_missing_candidate_packet"]:
+                report["coordination"]["skipped_agents_missing_candidate_packet"].append(role)
+            continue
         if role in FINAL_ONLY_ROLES or turns_by_agent[role] >= 2 or (turns_by_agent[role] >= 1 and role not in followup_roles):
             continue
         followup_roles.discard(role)
@@ -483,7 +502,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
             if role in ROLE_ASSESSMENT_MODELS and not (
                 isinstance(task_id, str) and task_id == "transfer-assessment-recovery:all"
             ):
-                candidates = report.get("research", {}).get("cross_field_candidates", [])[:3]
+                candidates = report.get("research", {}).get("candidate_packets", [])[:3]
                 expected_candidate_pairs = [
                     (item.get("gap_id"), item.get("method_reference"))
                     for item in candidates if item.get("gap_id") and item.get("method_reference")
@@ -535,7 +554,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                 }
                 owned_fields = ROLE_FIELDS.get(role, set())
                 candidates = []
-                for candidate in report.get("research", {}).get("cross_field_candidates", []):
+                for candidate in report.get("research", {}).get("candidate_packets", []):
                     key = (candidate.get("gap_id"), candidate.get("method_reference"))
                     completion = completion_by_key.get(key, {})
                     if role in set(completion.get("missing_roles", ROLE_ASSESSMENT_MODELS)) or set(completion.get("missing_fields", [])).intersection(owned_fields):
@@ -648,7 +667,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
             owned_fields = ROLE_FIELDS.get(role, set())
             expected_pairs = {
                 (item.get("gap_id"), item.get("method_reference"))
-                for item in report.get("research", {}).get("cross_field_candidates", [])
+                for item in report.get("research", {}).get("candidate_packets", [])
                 if role in set(completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_roles", ROLE_ASSESSMENT_MODELS))
                 or set(completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_fields", [])).intersection(owned_fields)
             }
@@ -673,14 +692,14 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                 owned_fields = ROLE_FIELDS.get(role, set())
                 required_pairs = {
                     (item.get("gap_id"), item.get("method_reference"))
-                    for item in report.get("research", {}).get("cross_field_candidates", [])
+                    for item in report.get("research", {}).get("candidate_packets", [])
                     if role in set(completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_roles", ROLE_ASSESSMENT_MODELS))
                     or set(completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_fields", [])).intersection(owned_fields)
                 }
             else:
                 required_pairs = {
                     (item.get("gap_id"), item.get("method_reference"))
-                    for item in report.get("research", {}).get("cross_field_candidates", [])
+                    for item in report.get("research", {}).get("candidate_packets", [])
                 }
             returned_pairs = {
                 (item.get("gap_id"), item.get("method_reference"))
@@ -732,7 +751,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
         # Schedule candidate-specific recovery for every missing specialist or field.
         # A candidate cannot pass until all three independent contributions exist.
         if role in ROLE_ASSESSMENT_MODELS:
-            candidates = report.get("research", {}).get("cross_field_candidates", [])
+            candidates = report.get("research", {}).get("candidate_packets", [])
             completion_by_key = {
                 (item.get("gap_id"), item.get("method_reference")): item
                 for item in merge_assessment_contributions(report["conversation"])
