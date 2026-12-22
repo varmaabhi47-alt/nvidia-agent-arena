@@ -228,24 +228,26 @@ def run_coordinator(client, task, conversation, model, max_tokens=500, task_boar
                     reasoning_budget=768, recovery=False, internet_tool_usage=None):
     task_board = task_board or []
     entries = [m for m in conversation if m.get("status") == "ok" and m.get("from") in ROLES]
-    limit = 850 if recovery else 1400
+    limit = 420 if recovery else 650
     transcript = "\n\n".join(
-        f"[{m['from']}] {str(m.get('text', '')).strip()[:min(limit, 900)]}" + (("\nTRANSFER ASSESSMENTS: " + json.dumps(m.get("transfer_assessments", []), ensure_ascii=False)[:1800]) if m.get("transfer_assessments") else "") for m in entries[-8:]
+        f"[{m['from']}] {str(m.get('text', '')).strip()[:limit]}" for m in entries[-6:]
     )
     system = (
-        "You are the final-only Integration Synthesizer for a flat 12-specialist collective. "
-        "Produce a decisive, evidence-preserving synthesis, not another management round. "
-        "Prioritize strongest findings, actionable design, evidence and citations, unresolved "
-        "disagreements, risks, tests and next actions. Do not repeat every agent. "
-        "Label facts, inferences, proposals and unknowns. For every factual claim based on a supplied paper, include an Evidence [R#]: \"20-120 consecutive words copied verbatim from the supplied abstract\" line; never invent or paraphrase excerpts. If no exact support exists, mark the claim unverified. Abstract excerpts are not full-text verification. For cross-field claims, require a plausible transfer mechanism, target-domain assumptions, boundary conditions, prior-work check and falsifiable test; preserve a candidate as unvalidated if any are missing. Never invent consensus, sources, tests, author names, paper titles, venues, publication years, DOIs, URLs, searches, measurements "
-        "or completed work. Derive every probability from the stated quantum state and measurement operator; never assume a Born-rule outcome is 50%. Do not call attenuated coherent laser pulses deterministic single-photon sources. Do not claim observer-specific non-replicability without an operational mechanism and independently reproducible protocol. Do not give sample sizes for significance claims without a power analysis and explicit effect-size assumptions. Name an author or paper only when exact metadata appears in supplied records. If no internet-tool result exists, do not claim an agent-requested live web search was run. A p-value is not interchangeable with a sigma threshold; state sidedness and exact conversion. Cite supplied papers with exact [R#] labels. "
-        "Never invent authors, titles, venues, years, DOIs, URLs, searches, measurements or statistical equivalences. Name authors or papers only when exact metadata appears in supplied records. If no exact source supports a claim, label it unverified. If no internet-tool result exists, do not claim a live search was run. A p-value is not interchangeable with a sigma threshold; state sidedness and exact conversion. Keep the answer compact and evidence-preserving; aim for 350-550 words."
+        "You are the final-only Integration Synthesizer. Produce a compact, evidence-preserving decision. "
+        "Use at most 220 words and these headings: Best-supported finding; What remains uncertain; "
+        "Falsifiable next test. Separate facts, inference and proposal. Do not repeat every agent. "
+        "Never invent agreement, sources, measurements, experiments or completed work. Cite only supplied [R#] records. "
+        "For paper-based factual claims, include an exact verbatim Evidence [R#]: \"excerpt\" line from the supplied abstract; "
+        "if no exact support exists, mark the claim unverified. Abstract evidence is not full-text verification. "
+        "A cross-field transfer remains a hypothesis unless its causal mechanism, assumptions, target constraints, "
+        "prior-art coverage and falsification test are all explicit. A clean retrieved corpus does not prove novelty. "
+        "Do not claim a live search unless an actual tool result is supplied. Never invent authors, years, titles, DOIs or URLs."
     )
     if recovery:
         system += " This is a recovery synthesis: prioritize top findings and next 3 actions; be especially concise."
     result = client.chat(
         model, system,
-        f"TASK:\n{task}\n\nRESEARCH SOURCES (metadata and abstract excerpts only):\n{research_context[:6500]}\n\nINTERNET TOOL USAGE (authoritative):\n{json.dumps(internet_tool_usage or {'calls_used': 0, 'results': []}, ensure_ascii=False)[:1000]}\nIf calls_used is zero, state that no agent-requested live web searches were run.\n\nTASK BOARD:\n{json.dumps(task_board[:10], ensure_ascii=False)[:2200]}\n\nAGENT FINDINGS:\n{transcript[:8500]}",
+        f"TASK:\n{task}\n\nRESEARCH SOURCES (metadata and abstract excerpts only):\n{research_context[:3200]}\n\nINTERNET TOOL USAGE (authoritative):\n{json.dumps(internet_tool_usage or {'calls_used': 0, 'results': []}, ensure_ascii=False)[:1000]}\nIf calls_used is zero, state that no agent-requested live web searches were run.\n\nTASK BOARD:\n{json.dumps(task_board[:4], ensure_ascii=False)[:900]}\n\nAGENT FINDINGS:\n{transcript[:5000]}",
         max_tokens, 0.2, reasoning_budget=reasoning_budget,
     )
     if not str(result.get("text", "")).strip() or result.get("finish_reason") == "length":
