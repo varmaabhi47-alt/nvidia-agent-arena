@@ -106,7 +106,7 @@ def deduplicate_papers(papers):
             unique.append(paper)
             continue
         current = unique[positions[key]]
-        for field in ("doi", "url", "abstract", "authors", "year"):
+        for field in ("doi", "url", "abstract", "authors", "year", "open_access_pdf_url", "pdf_url"):
             if not current.get(field) and paper.get(field):
                 current[field] = paper[field]
         current["sources"] = list(dict.fromkeys(
@@ -252,6 +252,8 @@ def search_papers(task, per_source=5):
                             for a in item.get("author", [])[:4]],
                 "abstract": _clean(re.sub(r"<[^>]+>", " ", item.get("abstract", "")), 1800),
                 "url": item.get("URL", ""), "doi": item.get("DOI", ""),
+                "open_access_pdf_url": next((link.get("URL", "") for link in item.get("link", [])
+                    if isinstance(link, dict) and "pdf" in str(link.get("content-type", "")).lower()), ""),
             })
         return records
 
@@ -418,7 +420,7 @@ def normalize_open_access_url(value):
     return urllib.parse.urlunsplit(parsed._replace(fragment=""))
 
 
-def fetch_open_access_full_text(papers, max_papers=5, max_bytes=4000000, max_pages=12, max_chars=18000):
+def fetch_open_access_full_text(papers, max_papers=5, max_bytes=12000000, max_pages=120, max_chars=120000):
     """Fetch legal OA full text from multiple public scholarly hosts with bounded retries."""
     results = []
     for paper in (papers or [])[:max(0, min(int(max_papers), 5))]:
@@ -427,6 +429,9 @@ def fetch_open_access_full_text(papers, max_papers=5, max_bytes=4000000, max_pag
             paper.get("open_access_pdf_url", ""),
             paper.get("pdf_url", ""),
         ]
+        for location in (paper.get("oa_locations") or []) + (paper.get("locations") or []):
+            if isinstance(location, dict):
+                raw_urls.extend([location.get("pdf_url", ""), location.get("landing_page_url", "")])
         paper_url = str(paper.get("url") or "")
         if re.search(r"(?i)\.pdf(?:$|[?#])", paper_url):
             raw_urls.append(paper_url)
@@ -438,7 +443,7 @@ def fetch_open_access_full_text(papers, max_papers=5, max_bytes=4000000, max_pag
                 "https://arxiv.org/pdf/" + paper_id + ".pdf",
             ])
         urls = list(dict.fromkeys(normalize_open_access_url(url) for url in raw_urls))
-        urls = [url for url in urls if url][:5]
+        urls = [url for url in urls if url and re.search(r"(?i)(?:\\.pdf(?:$|[?#])|/files/[^/?#]+)", url)][:8]
         if not urls:
             results.append({"reference": ref, "status": "not_available", "attempted_urls": []})
             continue
@@ -467,13 +472,21 @@ def fetch_open_access_full_text(papers, max_papers=5, max_bytes=4000000, max_pag
                     if not payload.startswith(b"%PDF") and "pdf" not in content_type:
                         raise ValueError("URL did not return a PDF")
                     reader = PdfReader(io.BytesIO(payload), strict=False)
-                    pages = reader.pages[:max_pages]
-                    extracted = _clean("\\n".join((page.extract_text() or "") for page in pages), max_chars)
+                    page_count = min(len(reader.pages), max_pages)
+                    page_text = []
+                    for page_index in range(page_count):
+                        try:
+                            page_text.append(reader.pages[page_index].extract_text() or "")
+                        except Exception:
+                            page_text.append("")
+                        if sum(len(part) for part in page_text) >= max_chars:
+                            break
+                    extracted = _clean("\\n".join(page_text), max_chars)
                     if len(extracted) < 250:
                         raise ValueError("Insufficient extractable text")
                     record = {
                         "reference": ref, "status": "fetched", "source_url": final_url,
-                        "pages_read": len(pages), "text": extracted,
+                        "pages_read": len(page_text), "document_pages": len(reader.pages), "text": extracted,
                         "evidence_level": "open_access_full_text",
                         "truncated": len(extracted) >= max_chars,
                         "attempted_urls": attempted,
@@ -572,7 +585,7 @@ _GAP_MARKERS = (
     "unable to", "lack of", "limited by", "we leave", "left for future",
     "requires further", "needs further", "not been studied", "not previously",
     "not been previously", "prohibitively expensive", "prohibitively costly",
-    "infeasible", "prohibitive cost", "without claiming generalization", "not evaluated across", "not tested across", "not validated across", "has not been validated", "have not been validated", "future validation", "remains untested", "not yet evaluated", "not yet tested",
+    "infeasible", "prohibitive cost", "without claiming generalization", "not evaluated across", "not tested across", "not validated across", "has not been validated", "have not been validated", "future validation", "remains untested", "not yet evaluated", "not yet tested", "without claiming generalization", "does not establish generalizability", "not established across", "has not been demonstrated across", "limited to a single", "single-cell", "single cell", "only one cell", "one cell configuration",
 )
 _GAP_STOP = STOP | {
     "however", "although", "despite", "future", "work", "limitation", "limitations",
@@ -585,11 +598,11 @@ def extract_research_gaps(papers, max_gaps=3):
     """Extract explicit limitations from fetched full text, falling back to abstracts."""
     gaps, seen = [], set()
     for paper_index, paper in enumerate(papers or [], 1):
-        full_text = _clean(paper.get("full_text", ""), 18000)
+        full_text = _clean(paper.get("full_text", ""), 120000)
         abstract = _clean(paper.get("abstract", ""), 1800)
         source_text = full_text or abstract
         evidence_level = "open_access_full_text" if full_text else "abstract_only"
-        for sentence in re.split(r"(?<=[.!?])\\s+", source_text):
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", source_text):
             sentence = _clean(sentence, 700)
             lowered = sentence.lower()
             if not any(marker in lowered for marker in _GAP_MARKERS):
@@ -656,7 +669,7 @@ def search_gap_followups(gaps, per_source=2, max_gaps=3):
 
 def format_gap_research_context(gaps, links):
     if not gaps:
-        return "No explicit abstract-level research gaps were detected; no gap follow-up searches were run."
+        return "No explicit research gaps were detected in the available abstract/full-text evidence; no gap follow-up searches were run."
     lines = ["## Gap-driven follow-up research", "These are abstract-derived candidates, not validated limitations or proven solutions."]
     for gap in gaps:
         lines.extend([
