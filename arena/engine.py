@@ -470,6 +470,19 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                     refs.add(candidate.get("method_reference"))
                 focused = {
                     "candidate_transfers": candidates,
+                    "required_fields_by_candidate": [
+                        {
+                            "gap_id": item.get("gap_id"),
+                            "method_reference": item.get("method_reference"),
+                            "missing_fields_for_this_role": sorted(
+                                set(completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_fields", []))
+                                .intersection(owned_fields)
+                            ),
+                            "role_contribution_missing": role in set(
+                                completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_roles", ROLE_ASSESSMENT_MODELS)
+                            ),
+                        } for item in candidates
+                    ],
                     "source_gaps": [gaps_by_id[key] for key in dict.fromkeys(item.get("gap_id") for item in candidates) if key in gaps_by_id],
                     "relevant_sources": [
                         {key: paper.get(key) for key in ("reference", "title", "abstract", "full_text", "full_text_status", "url")}
