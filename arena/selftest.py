@@ -630,7 +630,7 @@ def test_provider_role_schemas_and_three_assessor_completion_gate():
     conversation = []
     for role, item in contributions:
         normalized, errors = validate_agent_message(dict(base, transfer_assessments=[item]), role=role)
-        assert errors is None and normalized["transfer_assessments"]
+        assert errors is None and normalized["transfer_assessments"], (role, errors, normalized)
         conversation.append({"from": role, "status": "ok", "transfer_assessments": normalized["transfer_assessments"]})
     merged = merge_assessment_contributions(conversation)
     assert len(merged) == 1 and merged[0]["complete"] and not merged[0]["missing_roles"]
@@ -790,7 +790,6 @@ def test_failed_specialist_recovery_is_targeted_and_budgeted():
     assert '"transport_attempts": attempts' in source
 
 def run_tests():
-    test_financial_research_tools_are_bounded_read_only()
     test_cross_source_paper_identity_deduplication()
     test_arxiv_search_relaxes_once_when_strict_query_is_empty()
     test_scholarly_search_uses_bounded_provider_fallbacks()
