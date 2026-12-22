@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, feature/evidence-grounding-gates]
+    branches: [main, feature/evidence-grounding-gates, feat/research-orchestration-v2]
   workflow_dispatch:
     inputs:
       task:
