@@ -598,7 +598,9 @@ def test_provider_role_schemas_and_three_assessor_completion_gate():
     assert errors is None and normalized["transfer_assessments"]
     invalid = dict(contributions[0][1], mechanism="unknown")
     normalized, errors = validate_agent_message(dict(base, transfer_assessments=[invalid]), role="mechanism_engineer")
-    assert normalized is not None and errors and not normalized["transfer_assessments"]
+    assert normalized is not None and errors and len(normalized["transfer_assessments"]) == 1
+    assert "mechanism" not in normalized["transfer_assessments"][0]
+    assert "assumptions" in normalized["transfer_assessments"][0]
 
 
 def test_quality_gate_requires_final_source_evidence():
@@ -664,7 +666,8 @@ def test_strict_agent_contract_and_transfer_batch():
     invalid = dict(valid)
     invalid["transfer_assessments"] = [dict(valid["transfer_assessments"][0], evidence_refs=["R1"])]
     normalized, errors = validate_agent_message(invalid, role="verification_engineer")
-    assert normalized is not None and errors and not normalized["transfer_assessments"]
+    assert normalized is not None and errors and len(normalized["transfer_assessments"]) == 1
+    assert "evidence_refs" not in normalized["transfer_assessments"][0]
     assert any("evidence_refs" in item["field"] for item in errors)
     too_many = dict(valid, transfer_assessments=valid["transfer_assessments"] * 6)
     normalized, errors = validate_agent_message(too_many, role="verification_engineer")
