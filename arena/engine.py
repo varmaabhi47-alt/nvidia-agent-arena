@@ -59,8 +59,8 @@ def order_initial_agents(task, initial_roles):
     return priority + [role for role in roles if role not in priority]
 
 
-def _is_repetitive_contribution(message, conversation):
-    """Reject near-verbatim agent echoes while allowing shared technical vocabulary."""
+def _is_repetitive_contribution(message, conversation, role=None):
+    """Reject same-agent narrative echoes, never independent specialist assessments."""
     tokens = re.findall(r"[a-z0-9]+", str(message or "").lower())
     if len(tokens) < 12:
         return False
@@ -71,7 +71,13 @@ def _is_repetitive_contribution(message, conversation):
     current = shingles(tokens)
     current_set = set(tokens)
     for prior in conversation:
-        if prior.get("status") != "ok" or not prior.get("from") or str(prior.get("from")).startswith("internet_tool:"):
+        prior_role = str(prior.get("from") or "")
+        if prior.get("status") != "ok" or not prior_role or prior_role.startswith("internet_tool:"):
+            continue
+        # Different specialists are expected to use the same task vocabulary and
+        # may independently report the same candidate IDs. Cross-role similarity
+        # is not evidence of copied work.
+        if role and prior_role != role:
             continue
         previous_tokens = re.findall(r"[a-z0-9]+", str(prior.get("text", "")).lower())
         if len(previous_tokens) < 12:
@@ -82,9 +88,8 @@ def _is_repetitive_contribution(message, conversation):
         containment = len(current & previous) / min(len(current), len(previous))
         if containment >= 0.82:
             return True
-        previous_set = set(previous_tokens)
-        token_containment = len(current_set & previous_set) / max(1, min(len(current_set), len(previous_set)))
-        if min(len(current_set), len(previous_set)) >= 18 and token_containment >= 0.92:
+        token_containment = len(current_set & set(previous_tokens)) / max(1, min(len(current_set), len(set(previous_tokens))))
+        if min(len(current_set), len(set(previous_tokens))) >= 18 and token_containment >= 0.92:
             return True
     return False
 
@@ -587,15 +592,26 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
             result["tool_calls"] = []
             result["code_patch"] = ""
             result["transfer_assessments"] = []
-        if status == "ok" and _is_repetitive_contribution(result.get("message", ""), report["conversation"]):
-            status = "error"
-            result["message"] = str(result.get("message", ""))[:1200]
-            result["quality_flags"] = ["repetitive_contribution_rejected"]
-            result["to"] = []
-            result["tasks"] = []
-            result["tool_calls"] = []
-            result["code_patch"] = ""
-            result["transfer_assessments"] = []
+        if status == "ok" and _is_repetitive_contribution(
+            result.get("message", ""), report["conversation"], role=role
+        ):
+            if result.get("transfer_assessments"):
+                # A repetitive narrative must never erase a separately validated,
+                # role-scoped scientific contribution. Keep the structured payload
+                # and replace only the low-value echo text.
+                result["quality_flags"] = list(result.get("quality_flags", [])) + ["repetitive_message_only"]
+                result["message"] = (
+                    "Structured role-scoped candidate assessments retained; "
+                    "the narrative summary was repetitive."
+                )
+            else:
+                status = "error"
+                result["message"] = str(result.get("message", ""))[:1200]
+                result["quality_flags"] = ["repetitive_contribution_rejected"]
+                result["to"] = []
+                result["tasks"] = []
+                result["tool_calls"] = []
+                result["code_patch"] = ""
 
         if status == "ok" and not str(result.get("message", "")).strip():
             status = "error"
