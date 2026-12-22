@@ -598,7 +598,7 @@ _GAP_MARKERS = (
     "unable to", "lack of", "limited by", "we leave", "left for future",
     "requires further", "needs further", "not been studied", "not previously",
     "not been previously", "prohibitively expensive", "prohibitively costly",
-    "infeasible", "prohibitive cost", "without claiming generalization", "not evaluated across", "not tested across", "not validated across", "has not been validated", "have not been validated", "future validation", "remains untested", "not yet evaluated", "not yet tested", "without claiming generalization", "does not establish generalizability", "not established across", "has not been demonstrated across", "limited to a single", "single-cell", "single cell", "only one cell", "one cell configuration",
+    "infeasible", "prohibitive cost", "without claiming generalization", "not evaluated across", "not tested across", "not validated across", "has not been validated", "have not been validated", "future validation", "remains untested", "not yet evaluated", "not yet tested", "without claiming generalization", "does not establish generalizability", "not established across", "has not been demonstrated across", "limited to a single",
 )
 _GAP_STOP = STOP | {
     "however", "although", "despite", "future", "work", "limitation", "limitations",
