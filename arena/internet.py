@@ -729,7 +729,7 @@ def macro_economic_series(args):
         raise ValueError("range must be one of 1y, 3y, 5y, or 10y.")
     series_id, name, units = _FRED_SERIES[indicator]
     end = datetime.date.today()
-    start = end.replace(year=end.year - years[range_value])
+    start = end - datetime.timedelta(days=365 * years[range_value])
     url = "https://fred.stlouisfed.org/graph/fredgraph.csv?" + urllib.parse.urlencode({
         "id": series_id, "cosd": start.isoformat(), "coed": end.isoformat()
     })
