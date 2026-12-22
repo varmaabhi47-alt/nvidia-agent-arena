@@ -172,6 +172,8 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         "For first_principles_engineer, each assessment contains ONLY gap_id, method_reference, variables, governing_equations, derivation_steps, dimensional_consistency, boundary_conditions, confidence. "
         "For verification_engineer, each assessment contains ONLY gap_id, method_reference, falsification_test, failure_criteria, prior_art_status, evidence_refs, confidence. "
         "Other roles must return an empty transfer_assessments array. "
+        "The role-specific Pydantic output schema supplied by the runtime is the authoritative contract, and the field lists above are exact. "
+        "Never search for, fetch, or request a separate schema from arena-skill, GitHub, or any external repository; no external schema dependency exists. "
         "Each role must complete its own assigned analysis; do not use a bare 'insufficient evidence' message as a substitute for the required structured contribution. "
         "Never invent sources, excerpts, equations, test results, implementation or consensus. "
         "Use exact [R#] citations. For every paper-based factual claim, add a separate line " 
