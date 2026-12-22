@@ -1,0 +1,74 @@
+name: Safely sync PR branches
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Branch to merge into the integration branch"
+        required: true
+        default: "feature/evidence-grounding-gates"
+        type: string
+      head_ref:
+        description: "Integration branch to update"
+        required: true
+        default: "integration/pr6-pr7-arena"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: safe-branch-sync-${{ github.repository }}-${{ inputs.head_ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate branch names
+        shell: bash
+        env:
+          BASE_REF: ${{ inputs.base_ref }}
+          HEAD_REF: ${{ inputs.head_ref }}
+        run: |
+          set -euo pipefail
+          git check-ref-format --branch "$BASE_REF"
+          git check-ref-format --branch "$HEAD_REF"
+          if [[ "$BASE_REF" == "$HEAD_REF" ]]; then
+            echo "::error::Base and integration branches must be different."
+            exit 1
+          fi
+          if [[ "$HEAD_REF" == "main" ]]; then
+            echo "::error::Refusing to update main."
+            exit 1
+          fi
+
+      - name: Check out integration branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.head_ref }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Merge base into integration branch
+        shell: bash
+        env:
+          BASE_REF: ${{ inputs.base_ref }}
+          HEAD_REF: ${{ inputs.head_ref }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin "$BASE_REF" "$HEAD_REF"
+          git switch -C "$HEAD_REF" "origin/$HEAD_REF"
+          if git merge-base --is-ancestor "origin/$BASE_REF" HEAD; then
+            echo "Integration branch already contains the selected base; nothing to do."
+            exit 0
+          fi
+          if ! git merge --no-ff --no-edit "origin/$BASE_REF"; then
+            git merge --abort || true
+            echo "::error::Merge conflict detected. No branch update was pushed. Resolve conflicts in a separate branch and retry."
+            exit 1
+          fi
+          git push origin "HEAD:refs/heads/$HEAD_REF"
+          echo "Successfully merged $BASE_REF into $HEAD_REF."
