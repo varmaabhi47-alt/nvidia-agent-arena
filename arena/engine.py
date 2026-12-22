@@ -476,6 +476,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
             agent_output_tokens = min(1200, max(128, max_tokens))
             agent_task = task
             agent_research_context = research_context
+            expected_candidate_pairs = None
             # First turns receive the same concrete candidate packet as recovery turns.
             # The runtime Pydantic schema is authoritative; agents must never block on
             # locating a redundant schema in an unrelated external repository.
@@ -483,6 +484,10 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                 isinstance(task_id, str) and task_id == "transfer-assessment-recovery:all"
             ):
                 candidates = report.get("research", {}).get("cross_field_candidates", [])[:3]
+                expected_candidate_pairs = [
+                    (item.get("gap_id"), item.get("method_reference"))
+                    for item in candidates if item.get("gap_id") and item.get("method_reference")
+                ]
                 gaps_by_id = {
                     item.get("gap_id"): item for item in report.get("research", {}).get("research_gaps", [])
                 }
@@ -536,6 +541,10 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                     if role in set(completion.get("missing_roles", ROLE_ASSESSMENT_MODELS)) or set(completion.get("missing_fields", [])).intersection(owned_fields):
                         candidates.append(candidate)
                 candidates = candidates[:3]
+                expected_candidate_pairs = [
+                    (item.get("gap_id"), item.get("method_reference"))
+                    for item in candidates if item.get("gap_id") and item.get("method_reference")
+                ]
                 gaps_by_id = {
                     item.get("gap_id"): item for item in report.get("research", {}).get("research_gaps", [])
                 }
@@ -586,6 +595,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                     1 if protocol_repair_calls_used < protocol_repair_budget
                     and calls_used + 2 <= max_calls else 0
                 ),
+                expected_candidate_pairs=expected_candidate_pairs,
             )
             protocol_repair_calls_used += max(0, int(result.get("transport_attempts", 1) or 1) - 1)
             status = "ok"
