@@ -185,10 +185,10 @@ def append_verbatim_evidence(text, papers, force_refs=None, max_refs=3):
     """Attach exact abstract excerpts for cited references; never paraphrase source text."""
     content = str(text or "").rstrip()
     refs = set(force_refs or [])
-    refs.update("R" + value for value in re.findall(r"\\[(R\\d+)(?:-P\\d+)?\\]", content))
+    refs.update("R" + value for value in re.findall(r"\[(R\d+)(?:-P\d+)?\]", content))
     if not refs:
         refs = {"R" + str(index) for index in range(1, min(len(papers), max_refs) + 1)}
-    existing = set(re.findall(r"Evidence\\s+\\[(R\\d+)\\]", content, re.I))
+    existing = set(re.findall(r"Evidence\s+\[(R\d+)\]", content, re.I))
     lines = []
     for ref in sorted(refs, key=lambda value: int(value[1:]) if value[1:].isdigit() else 999)[:max_refs]:
         if ref in existing or not ref.startswith("R") or not ref[1:].isdigit():
@@ -197,18 +197,16 @@ def append_verbatim_evidence(text, papers, force_refs=None, max_refs=3):
         if index < 0 or index >= len(papers):
             continue
         abstract = str(papers[index].get("abstract") or "")
-        sentences = [part.strip() for part in re.split(r"(?<=[.!?])\\s+", abstract) if part.strip()]
-        excerpt = next((part for part in sentences if 8 <= len(re.findall(r"\\b[\\w'-]+\\b", part)) <= 120), "")
+        sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", abstract) if part.strip()]
+        excerpt = next((part for part in sentences if 8 <= len(re.findall(r"\b[\w'-]+\b", part)) <= 120), "")
         if not excerpt:
             words = abstract.split()
             excerpt = " ".join(words[:100]) if len(words) >= 8 else ""
-        if excerpt and 8 <= len(re.findall(r"\\b[\\w'-]+\\b", excerpt)) <= 120:
+        if excerpt and 8 <= len(re.findall(r"\b[\w'-]+\b", excerpt)) <= 120:
             lines.append(f'Evidence [{ref}]: "{excerpt}"')
     if not lines:
         return content
-    return content + "\\n\\nRetrieved abstract excerpts (verbatim; abstract-level only, not semantic claim verification):\\n" + "\\n".join(lines)
-
-
+    return content + "\n\nRetrieved abstract excerpts (verbatim; abstract-level only, not semantic claim verification):\n" + "\n".join(lines)
 
 def execute(client, task, models, max_calls=12, max_tokens=500):
     if max_calls not in (6, 10, 12, 16):
