@@ -11,10 +11,10 @@ def _unqualified_placeholder(value):
     if not isinstance(value, str) or _limitation(value.strip()):
         return False
     normalized = " ".join(value.lower().replace("_", " ").split())
-    return any(term in normalized for term in (
+    return normalized in {"unsupported", "unknown", "n/a", "na", "none", "null", "not available", "not supplied", "not provided", "cannot determine", "unable to determine"} or any(term in normalized for term in (
         "validated by abstract", "validated by the abstract", "not performed",
         "not defined", "not verified", "not checked", "not tested",
-        "validation unavailable", "unknown from abstract",
+        "validation unavailable", "unknown from abstract", "unsupported",
     ))
 
 def _valid_text(value, minimum=8):
@@ -140,7 +140,7 @@ def agent_message_model_for_role(role):
         tool_calls=(list[dict], ...),
         tasks=(list[dict], ...),
         code_patch=(str, ...),
-        transfer_assessments=(list[assessment_type], ...),
+        transfer_assessments=(list[assessment_type], Field(..., min_length=1, max_length=5) if role in ROLE_ASSESSMENT_MODELS else (list[assessment_type], Field(default_factory=list, max_length=5))),
     )
 
 def validate_agent_message(value, role=None):
@@ -206,7 +206,7 @@ def validate_agent_message(value, role=None):
                         )
                     else:
                         valid = isinstance(field_value, list) and 1 <= len(field_value) <= 8 and all(
-                            isinstance(entry, str) and (len(entry.strip()) >= 3 or _limitation(entry.strip()))
+                            isinstance(entry, str) and (len(entry.strip()) >= 3 and not _unqualified_placeholder(entry.strip()) or _limitation(entry.strip()))
                             for entry in field_value
                         )
                 else:
