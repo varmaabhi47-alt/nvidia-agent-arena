@@ -348,62 +348,6 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
     research_result["full_text_fetch"].extend([
         {key: value for key, value in item.items() if key != "text"} for item in extra_full_text
     ])
-    for index, paper in enumerate(merged_papers, 1):
-        paper["reference"] = f"R{index}"
-    full_text_results = fetch_open_access_full_text(merged_papers, max_papers=5)
-    full_text_map = {item.get("reference"): item for item in full_text_results if item.get("status") == "fetched"}
-    for paper in merged_papers:
-        fetched_text = full_text_map.get(paper.get("reference"))
-        paper["full_text_status"] = "fetched" if fetched_text else next(
-            (item.get("status") for item in full_text_results if item.get("reference") == paper.get("reference")),
-            "not_attempted")
-        if fetched_text:
-            paper["full_text"] = fetched_text.get("text", "")
-            paper["full_text_source_url"] = fetched_text.get("source_url", "")
-    research_result["full_text_fetch"] = [
-        {key: value for key, value in item.items() if key != "text"} for item in full_text_results
-    ]
-    research_result["research_gaps"] = gaps
-    research_result["followup_searches"] = followup.get("searches", [])
-    research_result["followup_errors"] = followup.get("errors", [])
-    gap_links = []
-    followup_papers = merged_papers[len(primary_papers):]
-    for index, paper in enumerate(followup_papers, len(primary_papers) + 1):
-        paper["reference"] = f"R{index}"
-    for gap in gaps:
-        ranked = rank_gap_method_candidates(gap, followup_papers, top_k=3)
-        candidates = [{
-            "reference": f"R{len(primary_papers) + item['paper_index']}",
-            "score": item["score"],
-            "matched_terms": item["matched_terms"],
-            "status": item["status"],
-        } for item in ranked]
-        gap_links.append({"gap_id": gap["gap_id"], "candidate_papers": candidates})
-    research_result["gap_method_links"] = gap_links
-    cross_field_candidates = discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k=3)
-    research_result["cross_field_candidates"] = cross_field_candidates
-    targeted_prior_art = search_transfer_prior_art(cross_field_candidates, gaps, max_candidates=3, per_source=3)
-    papers_before_prior_art = len(merged_papers)
-    merged_papers = deduplicate_papers(merged_papers + targeted_prior_art.get("papers", []))
-    new_prior_art_papers = merged_papers[papers_before_prior_art:]
-    for index, paper in enumerate(merged_papers, 1):
-        paper["reference"] = f"R{index}"
-    extra_full_text = fetch_open_access_full_text(new_prior_art_papers, max_papers=3)
-    extra_text_map = {item.get("reference"): item for item in extra_full_text if item.get("status") == "fetched"}
-    for paper in new_prior_art_papers:
-        item = extra_text_map.get(paper.get("reference"))
-        paper["full_text_status"] = "fetched" if item else next(
-            (entry.get("status") for entry in extra_full_text if entry.get("reference") == paper.get("reference")),
-            "not_attempted")
-        if item:
-            paper["full_text"] = item.get("text", "")
-            paper["full_text_source_url"] = item.get("source_url", "")
-    research_result["papers"] = merged_papers
-    research_result["targeted_prior_art_searches"] = targeted_prior_art.get("searches", [])
-    research_result["targeted_prior_art_errors"] = targeted_prior_art.get("errors", [])
-    research_result["full_text_fetch"].extend([
-        {key: value for key, value in item.items() if key != "text"} for item in extra_full_text
-    ])
     prior_art_audit = audit_transfer_prior_art(cross_field_candidates, gaps, merged_papers)
     research_result["transfer_prior_art_audit"] = prior_art_audit
     retrieval_query = build_research_query(task) + " " + " ".join(gap.get("statement", "") for gap in gaps)
