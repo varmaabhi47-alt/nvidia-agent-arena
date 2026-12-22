@@ -415,7 +415,7 @@ def run_tests():
     assert sorted(role for members in DIVISIONS.values() for role in members) == sorted(ROLES)
     assert "question requirements" in open("arena/agents.py", encoding="utf-8").read()
     engine_source = open("arena/engine.py", encoding="utf-8").read()
-    assert "task_board" in engine_source and "while pending" in engine_source
+    assert "task_board" in engine_source and "while calls_used < max_calls - 2" in engine_source
     assert "max_calls - 2" in engine_source and "build_deterministic_synthesis" in engine_source
     assert inspect.signature(execute).parameters["max_calls"].default == 12
     ordered = order_initial_agents("Investigate a scientific research question", list(ACTIVE_ROLES))
@@ -525,7 +525,7 @@ def run_tests():
     print("PASS: exact NVIDIA API call accounting, per-agent token/latency telemetry and pre-evaluation counters")
     print("PASS: truncated specialist JSON is rejected; compact structured outputs are parsed")
     print("PASS: synthesis source, live-search and sigma/p-value claims are audited")
-    print("PASS: full specialist swarm starts by default with reserved synthesis recovery")
+    print("PASS: bounded specialist scheduling reserves protocol-repair and synthesis capacity")
     print("PASS: offline self-test (no NVIDIA API calls)")
 
 
