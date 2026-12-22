@@ -1,8 +1,8 @@
 import json
 import os
 import tempfile
-from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_json_object
-from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution
+from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, repair_agent_response, _extract_json_object
+from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution, append_verbatim_evidence
 from .research import (format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
 from .evidence import audit_citation_evidence
 from .evaluation import audit_metric_claims, audit_transfer_assessments, audit_synthesis_claims, evaluate_report
@@ -346,6 +346,46 @@ def test_ranked_abstract_passage_retrieval():
     assert "Retrieved abstract passages" in context and "[R1-P1]" in context
 
 
+
+def test_role_aware_agent_protocol_repair():
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None):
+            self.calls.append((model, system, user, max_tokens))
+            return {"text": json.dumps({
+                "message": "A concise repaired finding.",
+                "to": ["verification_engineer"],
+                "tasks": [], "tool_calls": [], "code_patch": "",
+                "transfer_assessments": [],
+            }), "finish_reason": "stop", "prompt_tokens": 20,
+                   "completion_tokens": 18, "latency_seconds": 0.1}
+    client = FakeClient()
+    result = repair_agent_response(client, "mechanism_engineer", '{"message":"partial', "model-x", 500)
+    assert result["protocol_valid"] and result["repaired"]
+    assert result["message"] == "A concise repaired finding."
+    assert result["to"] == ["verification_engineer"]
+    assert "mechanism_engineer" in client.calls[0][1]
+    assert client.calls[0][3] <= 350
+
+
+def test_deterministic_evidence_attachment():
+    papers = [{
+        "title": "Example",
+        "abstract": "A robust method improves retrieval accuracy under distribution shift. Independent evaluation confirms calibration across multiple datasets.",
+    }]
+    text = append_verbatim_evidence("The paper reports a retrieval method [R1-P1].", papers)
+    assert 'Evidence [R1]: "A robust method improves retrieval accuracy under distribution shift."' in text
+    report = {
+        "research": {"papers": papers},
+        "conversation": [{"from": "science_intelligence", "status": "ok", "text": text}],
+        "final_summary": {"status": "ok", "text": ""},
+    }
+    audit = audit_citation_evidence(report)
+    assert audit["passed"] and audit["checked_excerpts"] == 1
+
+
+
 def run_tests():
     test_nvidia_client_single_budgeted_call()
     test_pydantic_client_single_budgeted_call()
@@ -354,6 +394,8 @@ def run_tests():
     test_agent_protocol_rejects_truncated_json()
     test_engine_inference_telemetry()
     test_ranked_abstract_passage_retrieval()
+    test_role_aware_agent_protocol_repair()
+    test_deterministic_evidence_attachment()
     test_report_quality_gates()
     test_quality_benchmark_fixture()
     test_gap_driven_research_planning()
