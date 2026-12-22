@@ -175,6 +175,54 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         result["protocol_valid"] = False
     return result
 
+
+def repair_agent_response(client, role, raw_text, model, max_tokens=500):
+    """One bounded, role-aware repair call; never invent missing scientific content."""
+    system = (
+        "You repair one malformed specialist protocol response. Return ONLY one compact JSON object "
+        "with keys message (non-empty string), to (array), tasks (array), tool_calls (array), "
+        "code_patch (string), transfer_assessments (array). Preserve only information present in "
+        "the supplied response. Do not add facts, citations, measurements, sources, tasks or code. "
+        "If the source is truncated, salvage only complete supported content and use empty arrays. "
+        "The specialist role is " + role + ". Valid recipient names are: " + ", ".join(ROLES) + "."
+    )
+    user = "Repair this response into the exact protocol. Do not answer the original task again:\n" + str(raw_text or "")[:5000]
+    response = client.chat(model, system, user, min(max(192, int(max_tokens)), 350), 0.0,
+                           reasoning_budget=0)
+    parsed = _extract_json_object(response.get("text", ""))
+    valid = (
+        isinstance(parsed, dict)
+        and isinstance(parsed.get("message"), str)
+        and bool(parsed["message"].strip())
+        and isinstance(parsed.get("to", []), list)
+        and isinstance(parsed.get("tasks", []), list)
+        and isinstance(parsed.get("tool_calls", []), list)
+        and isinstance(parsed.get("transfer_assessments", []), list)
+        and isinstance(parsed.get("code_patch", ""), str)
+    )
+    if not valid:
+        response.update({
+            "message": "Role-aware protocol repair failed; malformed response was not accepted.",
+            "to": [], "tasks": [], "tool_calls": [], "code_patch": "",
+            "transfer_assessments": [], "protocol_valid": False,
+            "repair_error": "response did not satisfy the specialist schema",
+        })
+        return response
+    recipients = [x.strip().lower() for x in parsed.get("to", [])
+                  if isinstance(x, str) and x.strip()][:3]
+    response.update({
+        "message": parsed["message"].strip(),
+        "to": [x for x in recipients if x in ROLES or x in DIVISIONS or x in ROLE_ALIASES],
+        "tasks": [x for x in parsed.get("tasks", []) if isinstance(x, dict)][:1],
+        "tool_calls": [x for x in parsed.get("tool_calls", []) if isinstance(x, dict)][:1],
+        "code_patch": parsed.get("code_patch", "")[:40000],
+        "transfer_assessments": [x for x in parsed.get("transfer_assessments", []) if isinstance(x, dict)][:1],
+        "protocol_valid": True,
+        "repaired": True,
+    })
+    return response
+
+
 def run_coordinator(client, task, conversation, model, max_tokens=500, task_board=None,
                     research_context='No external papers were retrieved for this mission.',
                     reasoning_budget=768, recovery=False, internet_tool_usage=None):
