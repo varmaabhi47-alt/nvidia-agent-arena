@@ -230,7 +230,10 @@ def run_coordinator(client, task, conversation, model, max_tokens=500, task_boar
     entries = [m for m in conversation if m.get("status") == "ok" and m.get("from") in ROLES]
     limit = 420 if recovery else 650
     transcript = "\n\n".join(
-        f"[{m['from']}] {str(m.get('text', '')).strip()[:limit]}" for m in entries[-6:]
+        f"[{m['from']}] {str(m.get('text', '')).strip()[:limit]}" +
+        (("\nTRANSFER ASSESSMENT: " + json.dumps(m.get("transfer_assessments", []), ensure_ascii=False)[:600])
+         if m.get("transfer_assessments") else "")
+        for m in entries[-6:]
     )
     system = (
         "You are the final-only Integration Synthesizer. Produce a compact, evidence-preserving decision. "
