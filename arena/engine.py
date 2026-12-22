@@ -294,7 +294,13 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
     merged_papers = deduplicate_papers(primary_papers + followup.get("papers", []))
     for index, paper in enumerate(merged_papers, 1):
         paper["reference"] = f"R{index}"
-    followup_papers = merged_papers[len(primary_papers):]
+    # Deduplication can remove follow-up hits already present in the primary set.
+    # Identify surviving follow-up-only records by provenance, not by an assumed
+    # positional offset into the merged list.
+    followup_papers = [
+        paper for paper in merged_papers
+        if paper.get("research_role") == "gap_followup_candidate"
+    ]
     followup_full_text = fetch_open_access_full_text(followup_papers, max_papers=5)
     followup_text_map = {item.get("reference"): item for item in followup_full_text if item.get("status") == "fetched"}
     for paper in followup_papers:
@@ -317,11 +323,12 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
     for gap in gaps:
         ranked = rank_gap_method_candidates(gap, followup_papers, top_k=3)
         candidates = [{
-            "reference": f"R{len(primary_papers) + item['paper_index']}",
+            "reference": followup_papers[item["paper_index"] - 1].get("reference"),
             "score": item["score"],
             "matched_terms": item["matched_terms"],
             "status": item["status"],
-        } for item in ranked]
+        } for item in ranked
+            if 1 <= item.get("paper_index", 0) <= len(followup_papers)]
         gap_links.append({"gap_id": gap["gap_id"], "candidate_papers": candidates})
     research_result["gap_method_links"] = gap_links
     cross_field_candidates = discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k=3)
