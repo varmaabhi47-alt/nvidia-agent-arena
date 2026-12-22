@@ -5,7 +5,7 @@ from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_jso
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution
 from .research import (canonical_paper_key, deduplicate_papers, format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, build_research_query)
 from .evidence import audit_citation_evidence, append_verbatim_source_excerpts, build_shared_evidence_context
-from .contracts import validate_agent_message, merge_assessment_contributions
+from .contracts import validate_agent_message, merge_assessment_contributions, agent_message_model_for_role, ROLE_ASSESSMENT_MODELS
 from .research import fetch_open_access_full_text, expand_openalex_citation_graph, normalize_open_access_url
 from .evaluation import audit_metric_claims, audit_transfer_assessments, audit_synthesis_claims, evaluate_report
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https, _normalize_search_query, _normalize_public_url
@@ -273,7 +273,7 @@ def test_engine_inference_telemetry():
     class FakeTransport:
         def __init__(self):
             self.requested_token_caps = []
-        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None):
+        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None, output_schema=None):
             self.requested_token_caps.append(max_tokens)
             if "final-only Integration Synthesizer" in system:
                 text = "FINAL_SYNTHESIS_OK"
@@ -557,6 +557,48 @@ def test_role_scoped_contracts_reject_wrong_schema():
     normalized, errors = validate_agent_message(payload, role="verification_engineer")
     assert normalized is None and errors
 
+def test_provider_role_schemas_and_three_assessor_completion_gate():
+    mechanism_schema = agent_message_model_for_role("mechanism_engineer").model_json_schema()
+    first_principles_schema = agent_message_model_for_role("first_principles_engineer").model_json_schema()
+    verification_schema = agent_message_model_for_role("verification_engineer").model_json_schema()
+    assert "mechanism" in str(mechanism_schema) and "governing_equations" not in str(mechanism_schema)
+    assert "governing_equations" in str(first_principles_schema)
+    assert "evidence_refs" in str(verification_schema)
+
+    base = {"message": "Independent specialist assessment.", "to": [], "tool_calls": [],
+            "tasks": [], "code_patch": "", "transfer_assessments": []}
+    pair = {"gap_id": "G9", "method_reference": "R9"}
+    contributions = [
+        ("mechanism_engineer", dict(pair, mechanism="A causal pathway with explicit intermediate state changes.",
+         assumptions=["Stable arrival process."], target_domain_constraints=["Bounded worker concurrency."],
+         predicted_effect="Reduce duplicate executions.", confidence="medium")),
+        ("first_principles_engineer", dict(pair, variables=["arrival rate", "service rate"],
+         governing_equations=["rho = lambda / mu"], derivation_steps=["Define arrival rate.", "Compare service capacity."],
+         dimensional_consistency="Both rates have inverse-time units.", boundary_conditions=["lambda < mu."],
+         confidence="medium")),
+        ("verification_engineer", dict(pair, falsification_test="Compare duplicate execution rate against a baseline.",
+         failure_criteria="No reduction in duplicate execution rate.", prior_art_status="Prior art not exhaustively searched.",
+         evidence_refs=["R9", "R10"], confidence="low")),
+    ]
+    conversation = []
+    for role, item in contributions:
+        normalized, errors = validate_agent_message(dict(base, transfer_assessments=[item]), role=role)
+        assert errors is None and normalized["transfer_assessments"]
+        conversation.append({"from": role, "status": "ok", "transfer_assessments": normalized["transfer_assessments"]})
+    merged = merge_assessment_contributions(conversation)
+    assert len(merged) == 1 and merged[0]["complete"] and not merged[0]["missing_roles"]
+
+    partial = merge_assessment_contributions(conversation[:2])
+    assert not partial[0]["complete"] and "verification_engineer" in partial[0]["missing_roles"]
+
+    unknown = dict(contributions[0][1], mechanism="INSUFFICIENT_EVIDENCE: no source describes this causal pathway.")
+    normalized, errors = validate_agent_message(dict(base, transfer_assessments=[unknown]), role="mechanism_engineer")
+    assert errors is None and normalized["transfer_assessments"]
+    invalid = dict(contributions[0][1], mechanism="unknown")
+    normalized, errors = validate_agent_message(dict(base, transfer_assessments=[invalid]), role="mechanism_engineer")
+    assert normalized is not None and errors and not normalized["transfer_assessments"]
+
+
 def test_quality_gate_requires_final_source_evidence():
     report = {
         "research": {"papers": [{"abstract": "A sufficiently long source-backed abstract passage is available for evidence."}],
@@ -718,6 +760,7 @@ def run_tests():
     test_transfer_prior_art_screen()
     test_mechanism_transfer_assessment_gate()
     test_role_scoped_contracts_reject_wrong_schema()
+    test_provider_role_schemas_and_three_assessor_completion_gate()
     test_strict_agent_contract_and_transfer_batch()
     test_final_summary_gets_only_verbatim_source_excerpt()
     test_bounded_same_agent_contract_repair()
