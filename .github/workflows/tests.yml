@@ -22,8 +22,8 @@ on:
         description: "Maximum output tokens per call"
         required: true
         type: choice
-        options: ["500", "700", "1200", "1600"]
-        default: "1200"
+        options: ["500", "700", "1200", "1600", "2048"]
+        default: "1600"
       client_backend:
         description: "Inference transport for the live team run"
         required: true
