@@ -15,7 +15,8 @@ function botConfig(env, slug) {
   if (!AGENT_IDS.includes(slug)) return null;
   const value = bots(env)[slug];
   return value && typeof value.token === "string" && value.token &&
-    typeof value.webhook_secret === "string" && value.webhook_secret
+    typeof value.webhook_secret === "string" &&
+    /^[A-Za-z0-9_-]{1,256}$/.test(value.webhook_secret)
     ? value : null;
 }
 function json(data, status = 200) {
@@ -252,17 +253,37 @@ export async function handleAgentInternal(request,env,url) {
   if(!env.TELEGRAM_INTERNAL_SECRET || !await secretEqual(request.headers.get("Authorization")||"",expected)) return json({error:"Unauthorized"},401);
   if(!env.DB) return json({error:"D1 is not configured."},503);
   if(request.method==="POST" && url.pathname==="/internal/agents/register") {
-    const configured=bots(env), results=[];
+    const configured=bots(env), results=[], tokenOwners=new Map(), secretOwners=new Map();
     for(const slug of AGENT_IDS) {
-      const c=botConfig(env,slug);
-      if(!c){results.push({agent:slug,ok:false,reason:"missing_config"});continue}
+      const c=botConfig(env,slug), now=Date.now();
+      if(!c) {
+        await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'offline',?)").bind(slug,now).run();
+        results.push({agent:slug,ok:false,reason:"missing_or_invalid_config"});
+        continue;
+      }
+      if(tokenOwners.has(c.token)) {
+        await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'error',?)").bind(slug,now).run();
+        results.push({agent:slug,ok:false,reason:"duplicate_bot_token",duplicate_of:tokenOwners.get(c.token)});
+        continue;
+      }
+      if(secretOwners.has(c.webhook_secret)) {
+        await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'error',?)").bind(slug,now).run();
+        results.push({agent:slug,ok:false,reason:"duplicate_webhook_secret",duplicate_of:secretOwners.get(c.webhook_secret)});
+        continue;
+      }
+      tokenOwners.set(c.token,slug);
+      secretOwners.set(c.webhook_secret,slug);
       const webhook=new URL("/telegram/agent/"+slug,url.origin).toString();
       try {
         await api(c.token,"setWebhook",{url:webhook,secret_token:c.webhook_secret,allowed_updates:["message"],drop_pending_updates:false});
+        await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'idle',?)").bind(slug,Date.now()).run();
         results.push({agent:slug,ok:true,webhook});
-      } catch(e){results.push({agent:slug,ok:false,reason:String(e.message||e).slice(0,180)})}
+      } catch(e) {
+        await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'error',?)").bind(slug,Date.now()).run();
+        results.push({agent:slug,ok:false,reason:String(e.message||e).slice(0,180)});
+      }
     }
-    return json({ok:results.every(x=>x.ok),configured:Object.keys(configured).length,agents:results});
+    return json({ok:results.length===AGENT_IDS.length&&results.every(x=>x.ok),configured:Object.keys(configured).length,agents:results});
   }
   if(request.method==="POST" && url.pathname==="/internal/agents/event") {
     let body;try{body=await request.json()}catch{return json({error:"Invalid JSON"},400)}
