@@ -863,6 +863,7 @@ def test_failed_specialist_recovery_is_targeted_and_budgeted():
     assert '"transport_attempts": attempts' in source
 
 def run_tests():
+    test_financial_research_tools_are_bounded_read_only()
     test_sec_filings_insider_fundamentals_macro_and_transcript_tools()
     test_cross_source_paper_identity_deduplication()
     test_arxiv_search_relaxes_once_when_strict_query_is_empty()
