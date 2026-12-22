@@ -777,6 +777,54 @@ def test_transfer_assessments_reject_unverified_placeholders_and_high_confidence
     assert assessment["dimensional_consistency"].startswith("INSUFFICIENT_EVIDENCE:")
     assert assessment["confidence"] == "unknown"
 
+    # Generic placeholders are not evidence limitations; require a reasoned prefix.
+    payload["transfer_assessments"][0]["variables"] = ["unsupported"]
+    normalized, errors = validate_agent_message(payload, role="first_principles_engineer")
+    assert normalized is not None and errors
+    assert "variables" not in normalized["transfer_assessments"][0]
+
+    # Candidate missions must use a provider schema that cannot emit an empty assessor batch.
+    required_schema = agent_message_model_for_role(
+        "verification_engineer", require_assessments=True
+    ).model_json_schema()
+    assessment_property = required_schema["properties"]["transfer_assessments"]
+    assert assessment_property.get("minItems") == 1
+    optional_schema = agent_message_model_for_role("verification_engineer").model_json_schema()
+    assert "minItems" not in optional_schema["properties"]["transfer_assessments"]
+
+
+def test_candidate_completeness_triggers_same_agent_repair():
+    class CandidateRepairClient:
+        def __init__(self):
+            self.calls = []
+        def chat(self, model, system, user, max_tokens, temperature,
+                 reasoning_budget=None, output_schema=None):
+            self.calls.append({"user": user, "schema": output_schema})
+            payload = {
+                "message": "Verification assessment returned.",
+                "to": [], "tool_calls": [], "tasks": [], "code_patch": "",
+                "transfer_assessments": [] if len(self.calls) == 1 else [{
+                    "gap_id": "G1", "method_reference": "R2",
+                    "falsification_test": "Compare the claimed effect with a preregistered baseline.",
+                    "failure_criteria": "Reject if the primary metric fails to improve.",
+                    "prior_art_status": "INSUFFICIENT_EVIDENCE: only abstracts were searched.",
+                    "evidence_refs": ["INSUFFICIENT_EVIDENCE: no verified source pair is available."],
+                    "confidence": "unknown",
+                }],
+            }
+            return {"text": json.dumps(payload), "prompt_tokens": 10,
+                    "completion_tokens": 20, "latency_seconds": 0.1}
+    client = CandidateRepairClient()
+    result = run_agent_turn(
+        client, "verification_engineer", "Assess candidates.", [], "test-model", 1200,
+        expected_candidate_pairs=[("G1", "R2")], max_repair_attempts=1,
+    )
+    assert len(client.calls) == 2
+    assert "required candidate G1->R2 is missing" in client.calls[1]["user"]
+    assert client.calls[0]["schema"].model_json_schema()["properties"]["transfer_assessments"].get("minItems") == 1
+    assert result["protocol_valid"] is True and result["repair_succeeded"] is True
+    assert result["transfer_assessments"][0]["gap_id"] == "G1"
+
 
 def test_deterministic_synthesis_deduplicates_candidates_and_preserves_role_ownership():
     conversation = [{
@@ -834,6 +882,7 @@ def run_tests():
     test_provider_role_schemas_and_three_assessor_completion_gate()
     test_strict_agent_contract_and_transfer_batch()
     test_transfer_assessments_reject_unverified_placeholders_and_high_confidence()
+    test_candidate_completeness_triggers_same_agent_repair()
     test_deterministic_synthesis_deduplicates_candidates_and_preserves_role_ownership()
     test_final_summary_gets_only_verbatim_source_excerpt()
     test_bounded_same_agent_contract_repair()
