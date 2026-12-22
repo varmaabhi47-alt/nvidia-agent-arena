@@ -738,7 +738,9 @@ def test_failed_specialist_recovery_is_targeted_and_budgeted():
     assert 'max_repair_attempts=(' in source
     assert 'protocol_repair_budget' in source
     assert 'transfer-assessment-recovery' in source
-    assert 'pending.appendleft((assessor, recovery_task))' in source
+    assert 'pending.append((assessor, recovery_task))' in source
+    assert "Finish the complete first-pass assessor roster before spending recovery calls" in source
+    assert "structured transfer_assessments are the primary deliverable" in open("arena/agents.py", encoding="utf-8").read()
     assert 'MANDATORY TARGETED RECOVERY' in source
     assert 'required_fields_by_candidate' in source
     assert 'specialist_recovery_reserve' in source
