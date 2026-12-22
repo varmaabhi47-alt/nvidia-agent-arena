@@ -2,7 +2,7 @@ import json
 import os
 import tempfile
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_json_object, normalize_tool_request
-from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution
+from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, prioritize_transfer_assessors, _is_repetitive_contribution
 from .research import (canonical_paper_key, deduplicate_papers, format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, build_research_query)
 from .evidence import audit_citation_evidence, append_verbatim_source_excerpts, build_shared_evidence_context
 from .contracts import validate_agent_message, merge_assessment_contributions, agent_message_model_for_role, ROLE_ASSESSMENT_MODELS
@@ -790,9 +790,19 @@ def run_tests():
     assert "budget_plan" in engine_source and "build_deterministic_synthesis" in engine_source
     assert "SYNTHESIS SECTION" in engine_source and "research_acquisition_gate" in engine_source
     assert "deterministic_evidence_preserving" in engine_source and "MANDATORY TARGETED RECOVERY" in engine_source
+    assert "MANDATORY FIRST-PASS CANDIDATE ASSESSMENT" in engine_source
+    assert "prioritize_transfer_assessors" in engine_source
+    agent_source = open("arena/agents.py", encoding="utf-8").read()
+    assert "no external schema dependency exists" in agent_source
     assert inspect.signature(execute).parameters["max_calls"].default == 16
     ordered = order_initial_agents("Investigate a scientific research question", list(ACTIVE_ROLES))
     assert "verification_engineer" in ordered[:10] and "red_team" in ordered[:10]
+    assessors = prioritize_transfer_assessors(
+        ["mission_commander", "red_team", "mechanism_engineer", "first_principles_engineer", "verification_engineer"],
+        [{"gap_id": "G1", "method_reference": "R2"}],
+    )
+    assert assessors[:3] == ["mechanism_engineer", "first_principles_engineer", "verification_engineer"]
+    assert prioritize_transfer_assessors(["mission_commander", "red_team"], []) == ["mission_commander", "red_team"]
     duplicate = "The proposed mechanism requires independent measurements, calibration controls, preregistered criteria, and replication across separate test environments."
     assert _is_repetitive_contribution(duplicate, [{"from": "science_intelligence", "status": "ok", "text": duplicate}])
     assert not _is_repetitive_contribution("A distinct falsification experiment tests the competing causal mechanism using an independent baseline.", [])
