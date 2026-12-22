@@ -42,7 +42,7 @@ def audit_transfer_assessments(report):
     completed = merge_assessment_contributions(report.get("conversation", []))
     missing, insufficient = [], []
     for candidate in candidates:
-        key = (candidate.get("gap_id"), candidate.get("method_reference))
+        key = (candidate.get("gap_id"), candidate.get("method_reference"))
         matches = [item for item in completed
                    if (item.get("gap_id"), item.get("method_reference")) == key]
         if not matches:
