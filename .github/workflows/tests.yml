@@ -30,6 +30,11 @@ on:
         type: choice
         options: ["pydantic_ai", "openai"]
         default: "pydantic_ai"
+      test_only:
+        description: "Run offline tests only; do not call NVIDIA or start a research mission"
+        required: true
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -48,7 +53,7 @@ jobs:
       - run: node --check worker/index.js
 
   live-arena:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.test_only
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -84,7 +89,7 @@ jobs:
 
   sandbox-verify:
     needs: live-arena
-    if: always() && github.event_name == 'workflow_dispatch' && needs.live-arena.result != 'cancelled'
+    if: always() && github.event_name == 'workflow_dispatch' && !inputs.test_only && needs.live-arena.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
