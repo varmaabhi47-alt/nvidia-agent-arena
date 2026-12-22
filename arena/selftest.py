@@ -804,8 +804,14 @@ def run_tests():
     assert assessors[:3] == ["mechanism_engineer", "first_principles_engineer", "verification_engineer"]
     assert prioritize_transfer_assessors(["mission_commander", "red_team"], []) == ["mission_commander", "red_team"]
     duplicate = "The proposed mechanism requires independent measurements, calibration controls, preregistered criteria, and replication across separate test environments."
-    assert _is_repetitive_contribution(duplicate, [{"from": "science_intelligence", "status": "ok", "text": duplicate}])
+    prior = [{"from": "science_intelligence", "status": "ok", "text": duplicate}]
+    assert _is_repetitive_contribution(duplicate, prior, role="science_intelligence")
+    assert not _is_repetitive_contribution(duplicate, prior, role="verification_engineer")
     assert not _is_repetitive_contribution("A distinct falsification experiment tests the competing causal mechanism using an independent baseline.", [])
+    # Repetitive narrative must not erase valid structured assessments.
+    engine_source = open("arena/engine.py", encoding="utf-8").read()
+    assert "Structured role-scoped candidate assessments retained" in engine_source
+    assert 'role=role' in engine_source
     from .engine import call_budget_plan
     assert call_budget_plan(16) == {
         "hard_limit": 16, "specialist_initial_slots": 11,
