@@ -328,9 +328,13 @@ def test_quality_benchmark_fixture():
     with open("eval/quality_benchmark.jsonl", encoding="utf-8") as handle:
         cases = [json.loads(line) for line in handle if line.strip()]
     ids = {case["id"] for case in cases}
-    assert len(cases) == 6
-    assert {"participation_all_success", "participation_one_failed", "metric_target",
-            "metric_achieved_unverified", "metric_estimate", "metric_no_number"} == ids
+    required_ids = {
+        "participation_all_success", "participation_one_failed", "metric_target",
+        "metric_achieved_unverified", "metric_estimate", "metric_no_number",
+    }
+    # The benchmark is extensible: new regression cases must not break this baseline check.
+    assert len(cases) >= len(required_ids)
+    assert required_ids <= ids
 
 
 def test_ranked_abstract_passage_retrieval():
