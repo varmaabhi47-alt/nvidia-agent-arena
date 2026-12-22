@@ -25,12 +25,32 @@ STOP = {
 }
 
 def _get(url, timeout=12, max_bytes=2_000_000):
+    """Bounded GET with short backoff for transient public-API throttling."""
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json, application/atom+xml"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        data = response.read(max_bytes + 1)
-    if len(data) > max_bytes:
-        raise ValueError("response exceeded size limit")
-    return data
+    last_error = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                data = response.read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise ValueError("response exceeded size limit")
+            return data
+        except urllib.error.HTTPError as exc:
+            last_error = exc
+            if exc.code not in (429, 500, 502, 503, 504) or attempt == 2:
+                raise
+            retry_after = exc.headers.get("Retry-After", "") if exc.headers else ""
+            try:
+                delay = min(4.0, max(1.0, float(retry_after)))
+            except (TypeError, ValueError):
+                delay = float(2 ** attempt)
+            time.sleep(delay)
+        except (urllib.error.URLError, TimeoutError) as exc:
+            last_error = exc
+            if attempt == 2:
+                raise
+            time.sleep(float(2 ** attempt))
+    raise last_error or RuntimeError("public API request failed")
 
 def _abstract_from_inverted_index(index):
     if not isinstance(index, dict):
