@@ -572,7 +572,7 @@ _GAP_MARKERS = (
     "unable to", "lack of", "limited by", "we leave", "left for future",
     "requires further", "needs further", "not been studied", "not previously",
     "not been previously", "prohibitively expensive", "prohibitively costly",
-    "infeasible", "prohibitive cost",
+    "infeasible", "prohibitive cost", "without claiming generalization", "not evaluated across", "not tested across", "not validated across", "has not been validated", "have not been validated", "future validation", "remains untested", "not yet evaluated", "not yet tested",
 )
 _GAP_STOP = STOP | {
     "however", "although", "despite", "future", "work", "limitation", "limitations",
@@ -582,38 +582,34 @@ _GAP_STOP = STOP | {
 
 
 def extract_research_gaps(papers, max_gaps=3):
-    """Extract explicit abstract-level limitation sentences without model calls."""
+    """Extract explicit limitations from fetched full text, falling back to abstracts."""
     gaps, seen = [], set()
     for paper_index, paper in enumerate(papers or [], 1):
+        full_text = _clean(paper.get("full_text", ""), 18000)
         abstract = _clean(paper.get("abstract", ""), 1800)
-        for sentence in re.split(r"(?<=[.!?])\s+", abstract):
+        source_text = full_text or abstract
+        evidence_level = "open_access_full_text" if full_text else "abstract_only"
+        for sentence in re.split(r"(?<=[.!?])\\s+", source_text):
+            sentence = _clean(sentence, 700)
             lowered = sentence.lower()
             if not any(marker in lowered for marker in _GAP_MARKERS):
                 continue
-            terms = [token for token in re.findall(r"[a-z][a-z0-9-]{2,}", lowered)
-                     if token not in _GAP_STOP]
-            # A gap needs an explicit limitation cue and >=4 content terms.
+            if any(term in lowered for term in ("license applies", "copyright", "repository", "contact the authors")):
+                continue
+            terms = [token for token in re.findall(r"[a-z][a-z0-9-]{2,}", lowered) if token not in _GAP_STOP]
             if len(set(terms)) < 4:
                 continue
             key = re.sub(r"[^a-z0-9]+", " ", lowered).strip()
             if key in seen:
                 continue
             seen.add(key)
-            gap_id = f"G{len(gaps) + 1}"
-            query_terms = list(dict.fromkeys(terms))[:10]
-            gaps.append({
-                "gap_id": gap_id,
-                "source_reference": f"R{paper_index}",
-                "source_title": _clean(paper.get("title"), 200),
-                "statement": _clean(sentence, 600),
-                "query": " ".join(query_terms),
-                "evidence_level": "abstract_only",
-                "status": "candidate_gap_not_validated",
-            })
+            gaps.append({"gap_id": f"G{len(gaps)+1}", "source_reference": paper.get("reference") or f"R{paper_index}",
+                         "source_title": _clean(paper.get("title"), 200), "statement": sentence,
+                         "query": " ".join(list(dict.fromkeys(terms))[:10]), "evidence_level": evidence_level,
+                         "status": "candidate_gap_not_validated"})
             if len(gaps) >= max(1, min(int(max_gaps), 5)):
                 return gaps
     return gaps
-
 
 def rank_gap_method_candidates(gap, papers, top_k=3):
     """Rank follow-up abstracts against one gap using deterministic token overlap."""
