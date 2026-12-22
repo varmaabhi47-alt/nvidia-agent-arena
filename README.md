@@ -194,3 +194,12 @@ Telegram uses the official Bot API and the existing Cloudflare Worker as a webho
 The bot accepts private text messages only. A GitHub Actions schedule checks for queued work every five minutes; this can introduce a short startup delay. `/start` and `/help` explain usage. Prefix a task with `@team` to ask the full specialist group, or mention a specialist such as `@red_team`; an ordinary message starts with Mission Commander. Missions are serialized and capped at 16 NVIDIA calls, including targeted specialist recovery; deterministic final aggregation uses no extra NVIDIA call. No automatic paid fallback is configured.
 
 **Important:** Telegram's Bot API is free to use, but NVIDIA inference remains subject to NVIDIA's changing free-tier limits. Cloudflare D1 and Workers have free-tier limits. This is not an unlimited service. Do not add secrets to GitHub files or send the bot token in this chat.
+
+
+## Role-scoped scientific assessment contracts
+
+Cross-field candidates are assessed independently by the mechanism, first-principles, and verification specialists. The provider receives a role-specific Pydantic schema for each specialist turn; other roles are not authorized to submit assessment contributions.
+
+A specialist field may contain a substantive value or an explicit `INSUFFICIENT_EVIDENCE:` / `NOT_APPLICABLE:` reason. These states are preserved as limitations and never presented as validated evidence. Invalid fields are sent back to the same specialist with their exact validation paths, while valid contributions remain in the transcript.
+
+A candidate is complete only when all three independent specialist contributions and every role-required field are present. A complete assessment with evidence limitations is labeled `insufficient_evidence`, not a validated transfer. The deterministic audit reports incomplete roles, missing fields, and evidence limitations separately.
