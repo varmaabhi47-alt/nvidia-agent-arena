@@ -157,7 +157,7 @@ def validate_agent_message(value, role=None):
     except (ValidationError, ValueError) as exc:
         details = exc.errors() if isinstance(exc, ValidationError) else [{"loc": (), "msg": str(exc)}]
         return None, [
-            {"field": ".".join(str(part) for part in item["loc"]), "error": str(item["msg"])[:180}
+            {"field": ".".join(str(part) for part in item["loc"]), "error": str(item["msg"])[:180]
             for item in details[:12]
         ]
 
