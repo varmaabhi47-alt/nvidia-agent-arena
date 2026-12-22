@@ -36,6 +36,9 @@ TOOL_CATALOG = {
     "fetch_github_file": "Read a file from a public GitHub repository. Args: repo='owner/name', path, optional branch='main'.",
     "search_github_issues": "Search public GitHub issues and pull requests. Args: query, optional repo='owner/name'.",
     "search_npm_packages": "Search public npm packages. Args: query.",
+    "finance_quote": "Read a public market quote and instrument metadata for a stock, ETF, index, or crypto symbol. Args: symbol.",
+    "finance_price_history": "Read bounded historical daily/weekly/monthly OHLCV data. Args: symbol, optional range=5d|1mo|3mo|6mo|1y|5y, interval=1d|1wk|1mo.",
+    "search_financial_news": "Search recent public financial/business news via GDELT. Args: query, optional timespan=1d|7d|30d.",
 }
 
 class _RedirectGuard(urllib.request.HTTPRedirectHandler):
@@ -403,6 +406,128 @@ def search_npm_packages(args):
         for x in data.get("objects", [])
     ]}
 
+
+def _finance_symbol(args):
+    raw = args.get("symbol") or args.get("ticker") or ""
+    symbol = str(raw).strip().upper()
+    if not re.fullmatch(r"\\^?[A-Z0-9][A-Z0-9.^=-]{0,19}", symbol):
+        raise ValueError("Provide a valid public ticker symbol, such as AAPL, RELIANCE.NS, ^GSPC, or BTC-USD.")
+    return symbol
+
+
+def _yahoo_chart(symbol, range_value, interval):
+    url = "https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(symbol, safe="^") + "?" + urllib.parse.urlencode({
+        "range": range_value, "interval": interval, "events": "div,splits"
+    })
+    raw, final_url = _get(url, headers={"Accept": "application/json"})
+    data = json.loads(raw)
+    chart = data.get("chart", {})
+    if chart.get("error"):
+        raise ValueError("Market-data provider returned an error: " + _text(chart["error"], 300))
+    results = chart.get("result") or []
+    if not results:
+        raise ValueError("No market data was returned for " + symbol + ". Check the ticker or provider availability.")
+    return results[0], final_url
+
+
+def finance_quote(args):
+    """Read-only public quote snapshot. Provider timestamps are preserved; this is not guaranteed real-time."""
+    symbol = _finance_symbol(args)
+    result, source_url = _yahoo_chart(symbol, "5d", "1d")
+    meta = result.get("meta") or {}
+    price = meta.get("regularMarketPrice")
+    previous = meta.get("previousClose")
+    change = (price - previous) if isinstance(price, (int, float)) and isinstance(previous, (int, float)) else None
+    change_pct = (change / previous * 100) if change is not None and previous else None
+    return {
+        "symbol": meta.get("symbol") or symbol,
+        "instrument_type": meta.get("instrumentType"),
+        "exchange": meta.get("exchangeName"),
+        "currency": meta.get("currency"),
+        "price": price,
+        "previous_close": previous,
+        "change": change,
+        "change_percent": round(change_pct, 4) if change_pct is not None else None,
+        "provider_timestamp_unix": meta.get("regularMarketTime"),
+        "provider_timezone": meta.get("exchangeTimezoneName"),
+        "market_data_note": "Yahoo Finance chart endpoint; quote freshness and exchange entitlements vary. Do not describe this as guaranteed real-time data.",
+        "source_url": source_url,
+    }
+
+
+def finance_price_history(args):
+    """Read bounded historical OHLCV observations; no trading or order placement."""
+    symbol = _finance_symbol(args)
+    range_value = str(args.get("range") or "1mo").strip().lower()
+    interval = str(args.get("interval") or "1d").strip().lower()
+    if range_value not in {"5d", "1mo", "3mo", "6mo", "1y", "5y"}:
+        raise ValueError("range must be one of 5d, 1mo, 3mo, 6mo, 1y, or 5y.")
+    if interval not in {"1d", "1wk", "1mo"}:
+        raise ValueError("interval must be 1d, 1wk, or 1mo.")
+    result, source_url = _yahoo_chart(symbol, range_value, interval)
+    meta = result.get("meta") or {}
+    timestamps = result.get("timestamp") or []
+    quotes = ((result.get("indicators") or {}).get("quote") or [{}])[0]
+    closes = quotes.get("close") or []
+    opens = quotes.get("open") or []
+    highs = quotes.get("high") or []
+    lows = quotes.get("low") or []
+    volumes = quotes.get("volume") or []
+    rows = []
+    for index, stamp in enumerate(timestamps):
+        def at(values):
+            return values[index] if index < len(values) else None
+        if at(closes) is None and at(opens) is None:
+            continue
+        rows.append({
+            "timestamp_unix": stamp, "open": at(opens), "high": at(highs),
+            "low": at(lows), "close": at(closes), "volume": at(volumes),
+        })
+    return {
+        "symbol": meta.get("symbol") or symbol,
+        "currency": meta.get("currency"),
+        "exchange_timezone": meta.get("exchangeTimezoneName"),
+        "range": range_value,
+        "interval": interval,
+        "observations": rows[-120:],
+        "observations_returned": min(len(rows), 120),
+        "observations_available": len(rows),
+        "truncated": len(rows) > 120,
+        "source_url": source_url,
+        "data_note": "Historical provider data; timestamps are Unix seconds. Missing values remain null.",
+    }
+
+
+def search_financial_news(args):
+    query = _query(args)
+    timespan = str(args.get("timespan") or "7d").strip().lower()
+    if timespan not in {"1d", "7d", "30d"}:
+        raise ValueError("timespan must be 1d, 7d, or 30d.")
+    url = "https://api.gdeltproject.org/api/v2/doc/doc?" + urllib.parse.urlencode({
+        "query": query, "mode": "ArtList", "format": "json",
+        "maxrecords": 8, "sort": "HybridRel", "timespan": timespan,
+    })
+    raw, final_url = _get(url, headers={"Accept": "application/json"})
+    data = json.loads(raw)
+    articles = []
+    for item in data.get("articles", [])[:8]:
+        article_url = str(item.get("url") or "")
+        if not article_url.startswith("https://"):
+            continue
+        articles.append({
+            "title": _text(item.get("title"), 280),
+            "url": article_url,
+            "domain": _text(item.get("domain"), 120),
+            "published_at": item.get("seendate"),
+            "language": item.get("language"),
+            "source_country": item.get("sourceCountry"),
+        })
+    return {
+        "query": query, "timespan": timespan, "articles": articles,
+        "source_url": final_url,
+        "note": "GDELT aggregates public news coverage; headlines are leads, not verified facts. Open and cross-check primary sources.",
+    }
+
 TOOL_FUNCTIONS = {
     "web_search": web_search, "fetch_url": fetch_url, "search_wikipedia": search_wikipedia,
     "search_crossref": search_crossref, "search_europe_pmc": search_europe_pmc,
@@ -413,6 +538,8 @@ TOOL_FUNCTIONS = {
     "search_stackoverflow": search_stackoverflow, "search_scholarly_papers": search_scholarly_papers,
     "fetch_pdf": fetch_pdf, "fetch_github_file": fetch_github_file,
     "search_github_issues": search_github_issues, "search_npm_packages": search_npm_packages,
+    "finance_quote": finance_quote, "finance_price_history": finance_price_history,
+    "search_financial_news": search_financial_news,
 }
 
 def execute_tool_call(call):
