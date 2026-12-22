@@ -33,33 +33,39 @@ _TRANSFER_REQUIRED_FIELDS = (
 
 
 def audit_transfer_assessments(report):
-    """Check the deterministic union of role-scoped contributions for every candidate."""
+    """Require all three independent roles; explicit evidence limits remain unvalidated."""
     candidates = report.get("research", {}).get("cross_field_candidates", [])
     if not candidates:
         return {"passed": True, "candidate_count": 0, "assessed_count": 0,
-                "missing_or_incomplete": [], "scope": "no transfer candidates to assess"}
+                "missing_or_incomplete": [], "insufficient_evidence": [],
+                "scope": "no transfer candidates to assess"}
     completed = merge_assessment_contributions(report.get("conversation", []))
-    missing = []
+    missing, insufficient = [], []
     for candidate in candidates:
-        key = (candidate.get("gap_id"), candidate.get("method_reference"))
+        key = (candidate.get("gap_id"), candidate.get("method_reference))
         matches = [item for item in completed
                    if (item.get("gap_id"), item.get("method_reference")) == key]
         if not matches:
             missing.append({"gap_id": key[0], "method_reference": key[1],
-                            "missing_fields": ["structured_assessment_missing"]})
+                            "missing_fields": ["structured_assessment_missing"],
+                            "missing_roles": ["mechanism_engineer", "first_principles_engineer", "verification_engineer"]})
             continue
         item = matches[0]
-        absent = list(item.get("missing_fields", []))
-        refs = set(item.get("evidence_refs", [])) if isinstance(item.get("evidence_refs"), list) else set()
-        required_refs = {candidate.get("source_reference"), candidate.get("method_reference")} - {None, ""}
-        if not required_refs.issubset(refs):
-            absent.append("evidence_refs_must_include_source_and_method")
-        if absent:
+        if not item.get("complete"):
             missing.append({"gap_id": key[0], "method_reference": key[1],
-                            "missing_fields": sorted(set(absent))})
-    return {"passed": not missing, "candidate_count": len(candidates),
-            "assessed_count": len(candidates) - len(missing), "missing_or_incomplete": missing,
-            "scope": "role-scoped contributions merged deterministically; equations are not machine-proved and require independent scientific review"}
+                            "missing_fields": item.get("missing_fields", []),
+                            "missing_roles": item.get("missing_roles", [])})
+        elif item.get("assessment_state") == "insufficient_evidence":
+            insufficient.append({"gap_id": key[0], "method_reference": key[1],
+                                 "limitation_fields": item.get("limitation_fields", [])})
+    return {
+        "passed": not missing,
+        "candidate_count": len(candidates),
+        "assessed_count": len(candidates) - len(missing),
+        "missing_or_incomplete": missing,
+        "insufficient_evidence": insufficient,
+        "scope": "all three role-scoped contributions are required; insufficient-evidence assessments are complete work but remain unvalidated; equations are not machine-proved",
+    }
 
 
 def audit_synthesis_claims(report):
