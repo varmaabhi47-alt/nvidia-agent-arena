@@ -61,6 +61,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch --no-tags origin "$BASE_REF" "$HEAD_REF"
           git switch -C "$HEAD_REF" "origin/$HEAD_REF"
+          INTEGRATION_HEAD=$(git rev-parse HEAD)
           if git merge-base --is-ancestor "origin/$BASE_REF" HEAD; then
             echo "Integration branch already contains the selected base; nothing to do."
             exit 0
@@ -71,6 +72,8 @@ jobs:
             exit 1
           fi
           echo "Merge completed with incoming-base preference only for overlapping conflict hunks."
+          # Keep integration-only recovery regression tests aligned with the code they test.
+          git checkout "$INTEGRATION_HEAD" -- arena/selftest.py
           python -m pip install -r requirements.txt
           python -m arena.cli selftest
           node --check worker/index.js
