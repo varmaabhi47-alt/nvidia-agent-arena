@@ -174,7 +174,13 @@ ASSESSMENT_REQUIRED_FIELDS = (
     "evidence_refs", "confidence",
 )
 
-def _field_present(value):
+def _field_present(value, field=None):
+    if field == "evidence_refs":
+        return isinstance(value, list) and bool(value) and (
+            (len(value) == 1 and _limitation(value[0])) or
+            (len(value) >= 2 and len(set(value)) == len(value) and
+             all(isinstance(item, str) and item.startswith("R") and item[1:].isdigit() for item in value))
+        )
     if isinstance(value, str):
         return bool(value.strip()) and (len(value.strip()) >= 3 or _limitation(value.strip()))
     return _valid_list(value)
@@ -200,7 +206,7 @@ def merge_assessment_contributions(conversation):
                 item["contributors"].append(role)
     result = []
     for item in merged.values():
-        missing_fields = [field for field in ASSESSMENT_REQUIRED_FIELDS if not _field_present(item.get(field))]
+        missing_fields = [field for field in ASSESSMENT_REQUIRED_FIELDS if not _field_present(item.get(field), field)]
         missing_roles = sorted(ALL_ASSESSORS - set(item["contributors"]))
         limitations = [
             field for field in ASSESSMENT_REQUIRED_FIELDS
