@@ -2,7 +2,7 @@ import json
 import os
 import tempfile
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_json_object, normalize_tool_request
-from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, prioritize_transfer_assessors, _is_repetitive_contribution
+from .engine import execute, build_deterministic_synthesis, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, prioritize_transfer_assessors, _is_repetitive_contribution
 from .research import (canonical_paper_key, deduplicate_papers, format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, build_research_query)
 from .evidence import audit_citation_evidence, append_verbatim_source_excerpts, build_shared_evidence_context
 from .contracts import validate_agent_message, merge_assessment_contributions, agent_message_model_for_role, ROLE_ASSESSMENT_MODELS
@@ -778,6 +778,36 @@ def test_transfer_assessments_reject_unverified_placeholders_and_high_confidence
     assert assessment["confidence"] == "unknown"
 
 
+def test_deterministic_synthesis_deduplicates_candidates_and_preserves_role_ownership():
+    conversation = [{
+        "from": "first_principles_engineer", "status": "ok",
+        "transfer_assessments": [{
+            "gap_id": "G1", "method_reference": "R2", "confidence": "unknown",
+            "variables": ["x is measured"], "governing_equations": [
+                "INSUFFICIENT_EVIDENCE: no governing equation is supplied."
+            ],
+        }],
+    }, {
+        "from": "verification_engineer", "status": "ok",
+        "transfer_assessments": [{
+            "gap_id": "G1", "method_reference": "R2", "confidence": "unknown",
+            "falsification_test": "Compare the proposed method with a preregistered baseline.",
+            "failure_criteria": "Reject if the primary metric does not improve.",
+            "prior_art_status": "INSUFFICIENT_EVIDENCE: prior-art search is not exhaustive.",
+            "evidence_refs": ["INSUFFICIENT_EVIDENCE: no verified source pair is available."],
+        }],
+    }]
+    candidates = [
+        {"gap_id": "G1", "method_reference": "R2", "method_title": "Candidate method"},
+        {"gap_id": "G1", "method_reference": "R2", "method_title": "Candidate method"},
+    ]
+    summary = build_deterministic_synthesis("Assess candidate", conversation, candidates=candidates)
+    assert summary.count("G1 → R2") == 1
+    assert "Mechanism contribution not supplied by mechanism_engineer." in summary
+    assert "No mechanism supplied." not in summary
+    assert "missing roles=mechanism_engineer" in summary
+
+
 def run_tests():
     test_cross_source_paper_identity_deduplication()
     test_arxiv_search_relaxes_once_when_strict_query_is_empty()
@@ -804,6 +834,7 @@ def run_tests():
     test_provider_role_schemas_and_three_assessor_completion_gate()
     test_strict_agent_contract_and_transfer_batch()
     test_transfer_assessments_reject_unverified_placeholders_and_high_confidence()
+    test_deterministic_synthesis_deduplicates_candidates_and_preserves_role_ownership()
     test_final_summary_gets_only_verbatim_source_excerpt()
     test_bounded_same_agent_contract_repair()
     test_shared_evidence_registry_and_url_query_recovery()
