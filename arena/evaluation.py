@@ -287,6 +287,22 @@ def evaluate_report(report):
     checks["unverified_metric_claims"] = metric_audit
     transfer_audit = audit_transfer_assessments(report)
     checks["mechanism_transfer_completeness"] = {"passed": transfer_audit["passed"], "candidate_count": transfer_audit["candidate_count"], "assessed_count": transfer_audit["assessed_count"], "missing_or_incomplete": transfer_audit["missing_or_incomplete"]}
+    research_data = report.get("research", {}) if isinstance(report.get("research", {}), dict) else {}
+    research_gaps = research_data.get("research_gaps", [])
+    cross_field_candidates = research_data.get("cross_field_candidates", [])
+    research_quality_required = bool(papers) and bool(indexed_sources)
+    research_quality_passed = (not research_quality_required) or (
+        isinstance(research_gaps, list) and len(research_gaps) > 0
+        and isinstance(cross_field_candidates, list) and len(cross_field_candidates) > 0
+    )
+    checks["research_discovery_quality_gate"] = {
+        "passed": research_quality_passed,
+        "required_when_indexed_sources_exist": research_quality_required,
+        "indexed_source_count": len(indexed_sources),
+        "research_gap_count": len(research_gaps) if isinstance(research_gaps, list) else 0,
+        "cross_field_candidate_count": len(cross_field_candidates) if isinstance(cross_field_candidates, list) else 0,
+        "reason": None if research_quality_passed else "Indexed sources exist, but no explicit research gaps and cross-field candidates were produced.",
+    }
     evidence_audit = audit_citation_evidence(report)
     evidence_required = bool(report.get("research", {}).get("papers")) and any(
         item.get("status") == "ok" for item in agent_messages
