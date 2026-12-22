@@ -58,6 +58,31 @@ class ResearchGapExtractionTests(unittest.TestCase):
         self.assertTrue(gaps)
         self.assertEqual(gaps[0]["evidence_level"], "abstract_only")
 
+    def test_real_paper_limitation_in_abstract_is_extracted(self):
+        # Verbatim limitation statement from the R2 paper abstract in live run #628.
+        from arena.research import extract_research_gaps
+        statement = "The paper presents the empirical behavior of the method on this dataset without claiming generalization across chemistries or operating regimes."
+        gaps = extract_research_gaps([{"reference": "R2", "title": "DSFB battery health monitoring", "abstract": statement}])
+        self.assertTrue(gaps, "real limitation passage should produce a gap")
+        self.assertEqual(gaps[0]["source_reference"], "R2")
+        self.assertIn("without claiming generalization", gaps[0]["statement"].lower())
+
+    def test_full_text_sentence_splitting_finds_late_limitation_after_long_front_matter(self):
+        from arena.research import extract_research_gaps
+        front_matter = ("Title authors abstract introduction methods results. " * 500)
+        limitation = "The evaluation remains limited to a single cell configuration and has not been validated across chemistries or operating regimes."
+        gaps = extract_research_gaps([{"reference": "R2", "title": "Battery health monitoring", "full_text": front_matter + limitation}])
+        self.assertTrue(gaps)
+        self.assertIn("single cell configuration", gaps[0]["statement"].lower())
+
+    def test_quality_gate_fails_when_sources_exist_but_discovery_is_empty(self):
+        from arena.evaluation import evaluate_report
+        report = {"research": {"papers": [{"title": "Relevant paper", "url": "https://doi.org/10.1234/test", "abstract": "Battery acoustic emission monitoring and failure detection.", "search_relevance_score": 0.8, "search_relevance_terms": ["battery", "acoustic", "monitoring"]}], "research_gaps": [], "cross_field_candidates": []}, "conversation": [], "task_board": [], "internet_tools": {}, "limits": {}, "final_summary": {"status": "ok", "text": ""}}
+        diagnostics = evaluate_report(report)
+        gate = diagnostics["checks"]["research_discovery_quality_gate"]
+        self.assertFalse(gate["passed"])
+        self.assertIn("no explicit research gaps", gate["reason"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()
