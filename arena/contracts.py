@@ -123,7 +123,11 @@ def agent_message_model_for_role(role):
     return create_model(
         "AgentMessage_" + role,
         __base__=AgentMessage,
-        transfer_assessments=(list[assessment_type], Field(default_factory=list)),
+        to=(list[str], ...),
+        tool_calls=(list[dict], ...),
+        tasks=(list[dict], ...),
+        code_patch=(str, ...),
+        transfer_assessments=(list[assessment_type], ...),
     )
 
 def validate_agent_message(value, role=None):
