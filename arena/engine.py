@@ -536,10 +536,14 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                 result["tasks"] = []
                 result["tool_calls"] = []
         if status == "ok" and role in {"mechanism_engineer", "first_principles_engineer", "verification_engineer"}:
-            required_pairs = {
-                (item.get("gap_id"), item.get("method_reference"))
-                for item in report.get("research", {}).get("cross_field_candidates", [])
-            }
+            if isinstance(task_id, str) and task_id.startswith("transfer-assessment-recovery:"):
+                _, expected_gap, expected_method = task_id.split(":", 2)
+                required_pairs = {(expected_gap, expected_method)}
+            else:
+                required_pairs = {
+                    (item.get("gap_id"), item.get("method_reference"))
+                    for item in report.get("research", {}).get("cross_field_candidates", [])
+                }
             returned_pairs = {
                 (item.get("gap_id"), item.get("method_reference"))
                 for item in result.get("transfer_assessments", []) if isinstance(item, dict)
