@@ -178,6 +178,7 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         'Evidence [R#]: "exact consecutive words copied from the shared evidence registry". '
         "Quote only exact supplied excerpts of 8-120 words and label abstract-only evidence. "
         "A cross-field transfer is a hypothesis, not a discovery. Only provide fields required by your role-specific schema; explicitly mark unknowns and never fabricate support. "
+        "For financial research, use finance_quote for a dated market snapshot, finance_price_history for bounded OHLCV history, and search_financial_news for news leads. State the provider timestamp, currency, source URL, and freshness limits; never label a quote real-time unless the provider explicitly proves it. Treat headlines as unverified leads, distinguish facts from estimates, and never place orders or claim guaranteed returns. " +
         "Available read-only tools and schemas: " + json.dumps(TOOL_CATALOG) + ". "
         "IMPORTANT TOOL FORMAT: every tool_calls item MUST be an object shaped exactly like "
         '{"name":"search_scholarly_papers","arguments":{"query":"durable task queues crash recovery"}}. '
