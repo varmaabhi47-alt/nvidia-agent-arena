@@ -549,8 +549,9 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                 for item in result.get("transfer_assessments", []) if isinstance(item, dict)
             }
             if required_pairs and not required_pairs.issubset(returned_pairs):
-                status = "error"
-                result["message"] = "Assigned candidate assessment incomplete: one or more candidate-specific role contributions were omitted."
+                # Keep valid partial candidate contributions in the transcript so
+                # another specialist turn can repair only the missing fields.
+                result["message"] = "Partial candidate assessment retained; targeted recovery is required."
                 result["quality_flags"] = ["assessment_task_not_completed"]
                 result["to"] = []
                 result["tasks"] = []
