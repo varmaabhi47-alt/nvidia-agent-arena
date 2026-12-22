@@ -80,7 +80,7 @@ class NvidiaPydanticClient:
         reasoning_budget = max(0, min(int(reasoning_budget), max(0, max_tokens - 256)))
         started = time.perf_counter()
         result = asyncio.run(self._chat_async(
-            model, system, user, max_tokens, temperature, reasoning_budget
+            model, system, user, max_tokens, temperature, reasoning_budget, output_schema
         ))
         result["latency_seconds"] = round(time.perf_counter() - started, 3)
         result["attempts"] = [{
