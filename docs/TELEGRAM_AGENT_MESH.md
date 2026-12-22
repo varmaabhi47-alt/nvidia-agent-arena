@@ -45,10 +45,13 @@ Each bot uses `https://<worker-host>/telegram/agent/<role-slug>`. The endpoint c
 
 ## User experience and collaboration
 
-- DM any bot after pressing Start. That role becomes the initial specialist for the mission.
-- The normal Arena coordinator and specialist routing still run; agents can address one another through the existing `to` protocol.
-- Each contribution is persisted in `agent_messages` and mirrored by the sending agent's bot.
-- The final answer is delivered by the bot selected for the user's private chat.
+- DM any of the 13 bots for a private one-to-one conversation with that specialist. Each bot has its own role prompt and separate conversation history.
+- Normal messages use one NVIDIA inference request with a 500-token output cap; they do not start the full swarm.
+- Use `/mission <task>` to start an autonomous 13-agent Arena mission. The orchestrator routes specialist turns through the shared transcript and the Worker mirrors agent contributions to Telegram.
+- Use `/status` to inspect all 13 agents' reported presence. Presence older than 15 minutes is shown as stale.
+- Use `/clear` to erase the private conversation history for the bot you are currently messaging.
+- Private chat history is stored in D1 and bounded to the latest 100 messages per agent/user/chat. The bot checks the Telegram user allowlist before saving or processing messages.
+- The final answer for a mission is delivered by the bot the user messaged to start it.
 - The 13 roles include the final-only Integration Synthesizer. It is available as a distinct identity but is not automatically selected as an initial worker.
 
 ## Cost and runtime
