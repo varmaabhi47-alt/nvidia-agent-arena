@@ -188,28 +188,39 @@ def build_deterministic_synthesis(task, conversation, error=None, evidence_regis
     else:
         lines.append("No specialist returned a usable contribution.")
     lines.extend(["", "### Candidate transfer assessments"])
-    assessments = [
-        assessment for message in conversation
-        for assessment in message.get("transfer_assessments", [])
-        if isinstance(assessment, dict)
-    ]
-    if assessments:
-        for item in assessments:
+    assessments = merge_assessment_contributions(conversation)
+    assessment_by_key = {
+        (item.get("gap_id"), item.get("method_reference")): item for item in assessments
+    }
+    candidate_by_key = {
+        (item.get("gap_id"), item.get("method_reference")): item for item in (candidates or [])
+    }
+    ordered_keys = list(dict.fromkeys(
+        [(item.get("gap_id"), item.get("method_reference")) for item in (candidates or [])] +
+        list(assessment_by_key)
+    ))
+    if ordered_keys:
+        for key in ordered_keys:
+            item = assessment_by_key.get(key)
+            candidate = candidate_by_key.get(key, {})
+            label = str(key[0] or "unknown gap") + " → " + str(key[1] or "unknown method")
+            if not item:
+                lines.append("- " + label + ": " + str(candidate.get("method_title", "")) +
+                             " (unassessed candidate lead; no structured assessor contribution).")
+                continue
+            mechanism = item.get("mechanism")
+            lines.append("- " + label + ": " +
+                         (str(mechanism)[:450] if mechanism else
+                          "Mechanism contribution not supplied by mechanism_engineer."))
             lines.append(
-                "- " + str(item.get("gap_id", "unknown gap")) + " → " +
-                str(item.get("method_reference", "unknown method")) + ": " +
-                str(item.get("mechanism", "No mechanism supplied."))[:450]
+                "  Assessment state: " + str(item.get("assessment_state", "incomplete")) +
+                "; complete=" + str(bool(item.get("complete"))) +
+                "; missing roles=" + ", ".join(item.get("missing_roles", [])) +
+                "; missing fields=" + ", ".join(item.get("missing_fields", [])) + "."
             )
-            lines.append("  Status: assessment supplied; independent mathematical and empirical verification still required.")
+            lines.append("  This is an assessment record, not independent mathematical or empirical validation.")
     else:
-        lines.append("No complete structured transfer assessment was returned.")
-    if candidates:
-        lines.extend(["", "### Unassessed candidate leads"])
-        assessed = {(x.get("gap_id"), x.get("method_reference")) for x in assessments}
-        for item in candidates:
-            if (item.get("gap_id"), item.get("method_reference")) not in assessed:
-                lines.append("- " + str(item.get("gap_id")) + " → " + str(item.get("method_reference")) +
-                             ": " + str(item.get("method_title", "")) + " (unassessed; do not treat as a finding).")
+        lines.append("No structured transfer assessment was returned.")
     lines.extend(["", "### Verified source excerpts"])
     usable = [item for item in (evidence_registry or []) if item.get("verbatim_match") and item.get("excerpt")]
     if usable:
