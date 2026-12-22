@@ -618,7 +618,12 @@ def test_quality_gate_requires_final_source_evidence():
         "inference_metrics": {"requests_attempted": 1},
     }
     diagnostics = evaluate_report(report)
-    assert "citation_excerpt_verification" in diagnostics["failed_checks"]
+    # A citation without an inline quote is recoverable when the cited source
+    # contains a qualifying verbatim sentence; the audit must record that recovery.
+    assert "citation_excerpt_verification" not in diagnostics["failed_checks"]
+    recovered = audit_citation_evidence(report)
+    assert recovered["passed"] and recovered["valid_excerpts"] == 1
+    assert recovered["evidence_registry"][0]["excerpt_recovered_deterministically"]
     report["final_summary"]["text"] = 'Evidence [R1]: "A sufficiently long source-backed abstract passage is available for evidence."'
     diagnostics = evaluate_report(report)
     assert "citation_excerpt_verification" not in diagnostics["failed_checks"]
