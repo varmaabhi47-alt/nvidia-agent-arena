@@ -39,7 +39,10 @@ jobs:
             const refMatch = rawCurrent.match(/^\[ref=([a-zA-Z0-9._/-]+)\]\s*/i);
             const requestedRef = refMatch ? refMatch[1] : 'main';
             const allowedRefs = new Set(['main', 'feat/research-orchestration-v2']);
-            if (!allowedRefs.has(requestedRef)) throw new Error(`Ref is not allowlisted: ${requestedRef}`);\n            core.setOutput('ref', requestedRef);\n            const withoutRef = rawCurrent.replace(/^\[ref=[a-zA-Z0-9._/-]+\]\s*/i, '');\n            const budgetMatch = withoutRef.match(/^\[calls=(6|10|12|16|50)\]\s*/i);
+            if (!allowedRefs.has(requestedRef)) throw new Error(`Ref is not allowlisted: ${requestedRef}`);
+            core.setOutput('ref', requestedRef);
+            const withoutRef = rawCurrent.replace(/^\[ref=[a-zA-Z0-9._/-]+\]\s*/i, '');
+            const budgetMatch = withoutRef.match(/^\[calls=(6|10|12|16|50)\]\s*/i);
             const maxCalls = budgetMatch ? budgetMatch[1] : '50';
             const current = withoutRef.replace(/^\[calls=(6|10|12|16|50)\]\s*/i, '').trim();
             fs.writeFileSync('arena_max_calls.txt', maxCalls, 'utf8');
