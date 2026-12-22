@@ -185,7 +185,7 @@ def append_verbatim_evidence(text, papers, force_refs=None, max_refs=20):
     """Attach exact abstract excerpts for cited references; never paraphrase source text."""
     content = str(text or "").rstrip()
     refs = set(force_refs or [])
-    refs.update("R" + value for value in re.findall(r"\[(R\d+)(?:-P\d+)?\]", content))
+    refs.update(re.findall(r"\[(R\d+)(?:-P\d+)?\]", content))
     if not refs:
         return content
     existing = set(re.findall(r"Evidence\s+\[(R\d+)\]", content, re.I))
