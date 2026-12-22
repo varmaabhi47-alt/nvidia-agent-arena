@@ -78,6 +78,28 @@ Every mission has a maximum of 12 agent-requested internet tool calls; each agen
 
 The agents do not receive arbitrary shell access, private account access, write permissions to external services, or permission to spend money. The engineering owners can now attach a bounded unified-diff proposal to a mission report. A separate GitHub Actions job downloads that report without NVIDIA_API_KEY or a write-capable token, validates changed paths, applies the patch only to a disposable copy, and runs the offline self-test inside a resource-limited Docker container with networking disabled. The patch is not merged or opened as a pull request; human review remains required.
 
+### Financial research toolbox (read-only)
+
+All specialist agents can request three bounded financial-data tools during a mission:
+
+- `finance_quote` — public market snapshot, instrument type, exchange, currency, previous close, provider timestamp, and source URL.
+- `finance_price_history` — daily, weekly, or monthly OHLCV history for a bounded range (5 days through 5 years; at most 120 observations returned).
+- `search_financial_news` — recent public business/financial headlines from GDELT (1, 7, or 30 days), returned as source-linked leads.
+
+Price data is retrieved from Yahoo Finance's public chart endpoint; news discovery uses GDELT. These are public read-only data endpoints, not guaranteed real-time exchange feeds. Availability, coverage, freshness, and permitted redistribution can vary by provider and jurisdiction. Agents must report timestamps, currencies, source URLs, and data limitations; headlines must be checked against primary sources. Missing values stay missing. No broker connection, order placement, account access, portfolio access, or paid data provider is enabled. Financial tool calls count against the existing 12-call mission internet-tool budget.
+
+### SEC, insider and macroeconomic research tools
+
+Five additional read-only research tools are available to all specialists:
+
+- `sec_company_facts` — reported US public-company XBRL facts, including revenue, operating income, net income, assets, liabilities, cash, debt, operating cash flow, capex and EPS where reported.
+- `sec_filings` — recent SEC 10-K, 10-Q, 8-K, Form 4 and other supported filing indexes with original filing links.
+- `sec_insider_transactions` — bounded parsing of recent Form 4 non-derivative transaction disclosures, with links to the original filing.
+- `macro_economic_series` — selected FRED series: GDP, CPI, unemployment, federal funds rate, 10-year and 2-year Treasury yields, PCE and nonfarm payrolls.
+- `search_earnings_call_transcripts` — transcript-source discovery via GDELT. Results are leads only; the tool does not guarantee a complete transcript or verify management commentary.
+
+SEC data is sourced from SEC companyfacts and submissions/Archives endpoints; macro observations are from FRED. SEC facts retain reported units and period contexts, which may include year-to-date and annual figures; agents must not compare unlike periods. Form 4 codes and footnotes must be checked in the original filing. FRED observations can be revised and arrive at different frequencies. No paid API, broker connection, account access or order placement is enabled. All financial tools remain within the existing mission internet-call budget.
+
 ### Mission quality diagnostics (zero additional inference)
 
 Every completed mission now receives deterministic process diagnostics in its JSON report. The checks cover agent response protocol, execution errors, whether cited [R#] references exist in the retrieved-paper list, task-package completeness, verification discipline, internet-tool limits, total inference-call limits, and final-summary availability.

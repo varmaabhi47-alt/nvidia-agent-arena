@@ -2,6 +2,8 @@
 
 All fetched material is untrusted input. No tool writes to remote services.
 """
+import csv
+import datetime
 import html
 import html.parser
 import ipaddress
@@ -36,6 +38,14 @@ TOOL_CATALOG = {
     "fetch_github_file": "Read a file from a public GitHub repository. Args: repo='owner/name', path, optional branch='main'.",
     "search_github_issues": "Search public GitHub issues and pull requests. Args: query, optional repo='owner/name'.",
     "search_npm_packages": "Search public npm packages. Args: query.",
+    "finance_quote": "Read a public market quote and instrument metadata for a stock, ETF, index, or crypto symbol. Args: symbol.",
+    "finance_price_history": "Read bounded historical daily/weekly/monthly OHLCV data. Args: symbol, optional range=5d|1mo|3mo|6mo|1y|5y, interval=1d|1wk|1mo.",
+    "search_financial_news": "Search recent public financial/business news via GDELT. Args: query, optional timespan=1d|7d|30d.",
+    "sec_company_facts": "Read reported SEC company financial facts for a US public company. Args: ticker or cik.",
+    "sec_filings": "Find recent SEC 10-K, 10-Q, 8-K and Form 4 filings for a US public company. Args: ticker or cik, optional forms list, limit=1..20.",
+    "sec_insider_transactions": "Read recent Form 4 insider transaction disclosures for a US public company. Args: ticker or cik, limit=1..5.",
+    "macro_economic_series": "Read a bounded public FRED macroeconomic time series. Args: indicator=GDP|CPI|UNEMPLOYMENT|FEDFUNDS|DGS10|DGS2|PCE|PAYEMS, optional range=1y|3y|5y|10y.",
+    "search_earnings_call_transcripts": "Discover public earnings-call transcript sources via GDELT. Args: company, optional timespan=30d|90d|1y. Results are leads, not guaranteed full transcripts.",
 }
 
 class _RedirectGuard(urllib.request.HTTPRedirectHandler):
@@ -403,6 +413,361 @@ def search_npm_packages(args):
         for x in data.get("objects", [])
     ]}
 
+def _finance_symbol(args):
+    raw = args.get("symbol") or args.get("ticker") or ""
+    symbol = str(raw).strip().upper()
+    if not re.fullmatch(r"[\^A-Z0-9][A-Z0-9.^=-]{0,19}", symbol):
+        raise ValueError("Provide a valid public ticker symbol, such as AAPL, RELIANCE.NS, ^GSPC, or BTC-USD.")
+    return symbol
+
+
+def _yahoo_chart(symbol, range_value, interval):
+    url = "https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(symbol, safe="^") + "?" + urllib.parse.urlencode({
+        "range": range_value, "interval": interval, "events": "div,splits"
+    })
+    raw, final_url = _get(url, headers={"Accept": "application/json"})
+    data = json.loads(raw)
+    chart = data.get("chart", {})
+    if chart.get("error"):
+        raise ValueError("Market-data provider returned an error: " + _text(chart["error"], 300))
+    results = chart.get("result") or []
+    if not results:
+        raise ValueError("No market data was returned for " + symbol + ". Check the ticker or provider availability.")
+    return results[0], final_url
+
+
+def finance_quote(args):
+    """Read-only public quote snapshot. Provider timestamps are preserved; this is not guaranteed real-time."""
+    symbol = _finance_symbol(args)
+    result, source_url = _yahoo_chart(symbol, "5d", "1d")
+    meta = result.get("meta") or {}
+    price = meta.get("regularMarketPrice")
+    previous = meta.get("previousClose")
+    change = (price - previous) if isinstance(price, (int, float)) and isinstance(previous, (int, float)) else None
+    change_pct = (change / previous * 100) if change is not None and previous else None
+    return {
+        "symbol": meta.get("symbol") or symbol,
+        "instrument_type": meta.get("instrumentType"),
+        "exchange": meta.get("exchangeName"),
+        "currency": meta.get("currency"),
+        "price": price,
+        "previous_close": previous,
+        "change": change,
+        "change_percent": round(change_pct, 4) if change_pct is not None else None,
+        "provider_timestamp_unix": meta.get("regularMarketTime"),
+        "provider_timezone": meta.get("exchangeTimezoneName"),
+        "market_data_note": "Yahoo Finance chart endpoint; quote freshness and exchange entitlements vary. Do not describe this as guaranteed real-time data.",
+        "source_url": source_url,
+    }
+
+
+def finance_price_history(args):
+    """Read bounded historical OHLCV observations; no trading or order placement."""
+    symbol = _finance_symbol(args)
+    range_value = str(args.get("range") or "1mo").strip().lower()
+    interval = str(args.get("interval") or "1d").strip().lower()
+    if range_value not in {"5d", "1mo", "3mo", "6mo", "1y", "5y"}:
+        raise ValueError("range must be one of 5d, 1mo, 3mo, 6mo, 1y, or 5y.")
+    if interval not in {"1d", "1wk", "1mo"}:
+        raise ValueError("interval must be 1d, 1wk, or 1mo.")
+    result, source_url = _yahoo_chart(symbol, range_value, interval)
+    meta = result.get("meta") or {}
+    timestamps = result.get("timestamp") or []
+    quotes = ((result.get("indicators") or {}).get("quote") or [{}])[0]
+    closes = quotes.get("close") or []
+    opens = quotes.get("open") or []
+    highs = quotes.get("high") or []
+    lows = quotes.get("low") or []
+    volumes = quotes.get("volume") or []
+    rows = []
+    for index, stamp in enumerate(timestamps):
+        def at(values):
+            return values[index] if index < len(values) else None
+        if at(closes) is None and at(opens) is None:
+            continue
+        rows.append({
+            "timestamp_unix": stamp, "open": at(opens), "high": at(highs),
+            "low": at(lows), "close": at(closes), "volume": at(volumes),
+        })
+    return {
+        "symbol": meta.get("symbol") or symbol,
+        "currency": meta.get("currency"),
+        "exchange_timezone": meta.get("exchangeTimezoneName"),
+        "range": range_value,
+        "interval": interval,
+        "observations": rows[-120:],
+        "observations_returned": min(len(rows), 120),
+        "observations_available": len(rows),
+        "truncated": len(rows) > 120,
+        "source_url": source_url,
+        "data_note": "Historical provider data; timestamps are Unix seconds. Missing values remain null.",
+    }
+
+
+def search_financial_news(args):
+    query = _query(args)
+    timespan = str(args.get("timespan") or "7d").strip().lower()
+    if timespan not in {"1d", "7d", "30d"}:
+        raise ValueError("timespan must be 1d, 7d, or 30d.")
+    url = "https://api.gdeltproject.org/api/v2/doc/doc?" + urllib.parse.urlencode({
+        "query": query, "mode": "ArtList", "format": "json",
+        "maxrecords": 8, "sort": "HybridRel", "timespan": timespan,
+    })
+    raw, final_url = _get(url, headers={"Accept": "application/json"})
+    data = json.loads(raw)
+    articles = []
+    for item in data.get("articles", [])[:8]:
+        article_url = str(item.get("url") or "")
+        if not article_url.startswith("https://"):
+            continue
+        articles.append({
+            "title": _text(item.get("title"), 280),
+            "url": article_url,
+            "domain": _text(item.get("domain"), 120),
+            "published_at": item.get("seendate"),
+            "language": item.get("language"),
+            "source_country": item.get("sourceCountry"),
+        })
+    return {
+        "query": query, "timespan": timespan, "articles": articles,
+        "source_url": final_url,
+        "note": "GDELT aggregates public news coverage; headlines are leads, not verified facts. Open and cross-check primary sources.",
+    }
+
+
+# SEC and macroeconomic research helpers. These endpoints are read-only and keyless.
+_SEC_TICKER_CACHE = None
+_FRED_SERIES = {
+    "GDP": ("GDP", "US Gross Domestic Product", "Billions of U.S. dollars, seasonally adjusted annual rate"),
+    "CPI": ("CPIAUCSL", "Consumer Price Index for All Urban Consumers", "Index, 1982-84=100, seasonally adjusted"),
+    "UNEMPLOYMENT": ("UNRATE", "Civilian Unemployment Rate", "Percent, seasonally adjusted"),
+    "FEDFUNDS": ("FEDFUNDS", "Federal Funds Effective Rate", "Percent"),
+    "DGS10": ("DGS10", "10-Year Treasury Constant Maturity Rate", "Percent"),
+    "DGS2": ("DGS2", "2-Year Treasury Constant Maturity Rate", "Percent"),
+    "PCE": ("PCEPI", "Personal Consumption Expenditures Price Index", "Index, 2017=100"),
+    "PAYEMS": ("PAYEMS", "All Employees, Total Nonfarm", "Thousands of persons, seasonally adjusted"),
+}
+_SEC_TAGS = {
+    "revenue": ("RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet", "Revenues"),
+    "operating_income": ("OperatingIncomeLoss",),
+    "net_income": ("NetIncomeLoss",),
+    "total_assets": ("Assets",),
+    "total_liabilities": ("Liabilities",),
+    "cash_and_equivalents": ("CashAndCashEquivalentsAtCarryingValue",),
+    "long_term_debt": ("LongTermDebtCurrent", "LongTermDebtNoncurrent", "LongTermDebt"),
+    "operating_cash_flow": ("NetCashProvidedByUsedInOperatingActivities",),
+    "capital_expenditure": ("PaymentsToAcquirePropertyPlantAndEquipment",),
+    "diluted_eps": ("EarningsPerShareDiluted",),
+    "diluted_shares": ("WeightedAverageNumberOfDilutedSharesOutstanding",),
+}
+
+
+def _sec_cik(args):
+    raw = str(args.get("cik") or "").strip()
+    ticker = str(args.get("ticker") or args.get("symbol") or "").strip().upper()
+    if raw:
+        digits = re.sub(r"^CIK", "", raw, flags=re.I).lstrip("0")
+        if not digits.isdigit() or len(digits) > 10:
+            raise ValueError("cik must be a numeric SEC Central Index Key.")
+        return digits.zfill(10), ticker or None
+    if not re.fullmatch(r"[A-Z0-9.^-]{1,15}", ticker):
+        raise ValueError("Provide a US-listed ticker or SEC CIK.")
+    global _SEC_TICKER_CACHE
+    if _SEC_TICKER_CACHE is None:
+        raw_json, _ = _get("https://www.sec.gov/files/company_tickers.json", headers={"Accept": "application/json"}, max_bytes=5_000_000)
+        payload = json.loads(raw_json)
+        _SEC_TICKER_CACHE = {
+            str(item.get("ticker", "")).upper(): str(item.get("cik_str", "")).zfill(10)
+            for item in payload.values() if item.get("ticker") and item.get("cik_str") is not None
+        }
+    cik = _SEC_TICKER_CACHE.get(ticker)
+    if not cik:
+        raise ValueError("Ticker was not found in the SEC company-ticker directory; provide the correct US ticker or CIK.")
+    return cik, ticker
+
+
+def _sec_submissions(cik):
+    raw, url = _get("https://data.sec.gov/submissions/CIK" + cik + ".json",
+                    headers={"Accept": "application/json", "User-Agent": "NVIDIA Agent Arena research contact github.com/varmaabhi47-alt/nvidia-agent-arena"})
+    return json.loads(raw), url
+
+
+def sec_company_facts(args):
+    cik, ticker = _sec_cik(args)
+    raw, source_url = _get("https://data.sec.gov/api/xbrl/companyfacts/CIK" + cik + ".json",
+                           headers={"Accept": "application/json", "User-Agent": "NVIDIA Agent Arena research contact github.com/varmaabhi47-alt/nvidia-agent-arena"},
+                           max_bytes=5_000_000)
+    payload = json.loads(raw)
+    entity = payload.get("entityName")
+    facts = (payload.get("facts") or {}).get("us-gaap") or {}
+    selected = {}
+    for label, candidates in _SEC_TAGS.items():
+        for tag in candidates:
+            if tag not in facts:
+                continue
+            units = facts[tag].get("units") or {}
+            observations = []
+            for unit, entries in units.items():
+                for item in entries:
+                    form = item.get("form")
+                    if form not in {"10-K", "10-Q"} or not item.get("filed") or item.get("val") is None:
+                        continue
+                    observations.append({
+                        "value": item.get("val"), "unit": unit, "period_start": item.get("start"),
+                        "period_end": item.get("end"), "filed": item.get("filed"),
+                        "form": form, "fiscal_year": item.get("fy"), "fiscal_period": item.get("fp"),
+                        "accession": item.get("accn"),
+                    })
+            observations.sort(key=lambda x: (x["filed"], x.get("period_end") or ""), reverse=True)
+            if observations:
+                selected[label] = {"tag": tag, "observations": observations[:8]}
+                break
+    return {
+        "company": entity, "ticker": ticker, "cik": cik, "facts": selected,
+        "source_url": source_url,
+        "note": "SEC XBRL companyfacts as filed. Values retain the source unit and period; quarterly, year-to-date and annual contexts can differ. Do not compare unlike periods or assume restatements are absent.",
+    }
+
+
+def _sec_recent_filings(cik):
+    payload, source_url = _sec_submissions(cik)
+    recent = (payload.get("filings") or {}).get("recent") or {}
+    forms = recent.get("form") or []
+    rows = []
+    for i, form in enumerate(forms):
+        if i >= len(recent.get("accessionNumber") or []):
+            break
+        accession = recent["accessionNumber"][i]
+        doc = (recent.get("primaryDocument") or [""] * len(forms))[i]
+        filing_url = "https://www.sec.gov/Archives/edgar/data/" + str(int(cik)) + "/" + accession.replace("-", "") + "/" + doc if doc else "https://www.sec.gov/Archives/edgar/data/" + str(int(cik)) + "/" + accession.replace("-", "") + "/"
+        rows.append({
+            "form": form, "filing_date": (recent.get("filingDate") or [None] * len(forms))[i],
+            "report_date": (recent.get("reportDate") or [None] * len(forms))[i],
+            "accession": accession, "primary_document": doc,
+            "description": (recent.get("primaryDocDescription") or [None] * len(forms))[i],
+            "url": filing_url,
+        })
+    return payload.get("name"), rows, source_url
+
+
+def sec_filings(args):
+    cik, ticker = _sec_cik(args)
+    limit = int(args.get("limit") or 10)
+    if not 1 <= limit <= 20:
+        raise ValueError("limit must be between 1 and 20.")
+    requested = args.get("forms") or ["10-K", "10-Q", "8-K", "4", "4/A"]
+    if isinstance(requested, str):
+        requested = [x.strip().upper() for x in requested.split(",") if x.strip()]
+    allowed = {"10-K", "10-Q", "8-K", "4", "4/A", "S-1", "DEF 14A", "13D", "13G"}
+    forms = {str(x).upper() for x in requested} & allowed
+    if not forms:
+        raise ValueError("forms must include supported SEC filing types such as 10-K, 10-Q, 8-K, or 4.")
+    name, rows, source_url = _sec_recent_filings(cik)
+    matches = [row for row in rows if row["form"] in forms][:limit]
+    return {"company": name, "ticker": ticker, "cik": cik, "filings": matches,
+            "source_url": source_url, "note": "SEC filing index metadata. Open the linked filing before treating a filing description as evidence."}
+
+
+def sec_insider_transactions(args):
+    cik, ticker = _sec_cik(args)
+    limit = int(args.get("limit") or 3)
+    if not 1 <= limit <= 5:
+        raise ValueError("limit must be between 1 and 5.")
+    name, rows, source_url = _sec_recent_filings(cik)
+    filings = [row for row in rows if row["form"] in {"4", "4/A"}][:limit]
+    transactions = []
+    for filing in filings:
+        doc = filing.get("primary_document") or ""
+        if not doc.lower().endswith((".xml", ".txt")):
+            transactions.append({"filing_date": filing["filing_date"], "form": filing["form"], "url": filing["url"], "parse_status": "filing_link_only"})
+            continue
+        raw, _ = _get(filing["url"], headers={"Accept": "application/xml,text/xml,text/plain"}, max_bytes=250_000)
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError:
+            transactions.append({"filing_date": filing["filing_date"], "form": filing["form"], "url": filing["url"], "parse_status": "xml_parse_failed"})
+            continue
+        def find_text(node, tag):
+            for child in node.iter():
+                if child.tag.rsplit("}", 1)[-1] == tag and child.text:
+                    return child.text.strip()
+            return None
+        owner = None
+        for child in root.iter():
+            if child.tag.rsplit("}", 1)[-1] == "reportingOwner":
+                owner = find_text(child, "rptOwnerName")
+                if owner:
+                    break
+        parsed = []
+        for node in root.iter():
+            if node.tag.rsplit("}", 1)[-1] != "nonDerivativeTransaction":
+                continue
+            parsed.append({
+                "transaction_date": find_text(node, "transactionDate"),
+                "security_title": find_text(node, "securityTitle"),
+                "transaction_code": find_text(node, "transactionCode"),
+                "shares": find_text(node, "transactionShares"),
+                "price_per_share": find_text(node, "transactionPricePerShare"),
+                "acquired_disposed": find_text(node, "transactionAcquiredDisposedCode"),
+            })
+        transactions.append({
+            "filing_date": filing["filing_date"], "form": filing["form"], "owner": owner,
+            "transactions": parsed[:30], "url": filing["url"], "parse_status": "parsed",
+        })
+    return {"company": name, "ticker": ticker, "cik": cik, "insider_filings": transactions,
+            "source_url": source_url,
+            "note": "Form 4 disclosures are reported transactions, not proof of intent or a complete picture of beneficial ownership. Transaction codes and footnotes must be reviewed in the original filing; derivative transactions are not summarized here."}
+
+
+def macro_economic_series(args):
+    indicator = str(args.get("indicator") or "").strip().upper()
+    if indicator not in _FRED_SERIES:
+        raise ValueError("indicator must be one of " + ", ".join(_FRED_SERIES) + ".")
+    range_value = str(args.get("range") or "3y").strip().lower()
+    years = {"1y": 1, "3y": 3, "5y": 5, "10y": 10}
+    if range_value not in years:
+        raise ValueError("range must be one of 1y, 3y, 5y, or 10y.")
+    series_id, name, units = _FRED_SERIES[indicator]
+    end = datetime.date.today()
+    start = end - datetime.timedelta(days=365 * years[range_value])
+    url = "https://fred.stlouisfed.org/graph/fredgraph.csv?" + urllib.parse.urlencode({
+        "id": series_id, "cosd": start.isoformat(), "coed": end.isoformat()
+    })
+    raw, final_url = _get(url, headers={"Accept": "text/csv"}, max_bytes=300_000)
+    rows = []
+    for item in csv.DictReader(raw.decode("utf-8-sig").splitlines()):
+        value = item.get(series_id)
+        if value not in (None, "", "."):
+            rows.append({"date": item.get("observation_date"), "value": float(value)})
+    return {"indicator": indicator, "series_id": series_id, "name": name, "units": units,
+            "range": range_value, "observations": rows[-36:], "observations_available": len(rows),
+            "source_url": final_url,
+            "note": "FRED observations are released at their source frequency and may be revised. The latest observation date is not necessarily today's date; missing values are omitted, not imputed."}
+
+
+def search_earnings_call_transcripts(args):
+    company = _normalize_search_query(args.get("company") or args.get("query") or "")
+    timespan = str(args.get("timespan") or "1y").strip().lower()
+    mapping = {"30d": "30d", "90d": "90d", "1y": "1y"}
+    if timespan not in mapping:
+        raise ValueError("timespan must be one of 30d, 90d, or 1y.")
+    query = '"' + company.replace('"', "") + '" "earnings call transcript"'
+    url = "https://api.gdeltproject.org/api/v2/doc/doc?" + urllib.parse.urlencode({
+        "query": query, "mode": "ArtList", "format": "json", "maxrecords": 8,
+        "sort": "HybridRel", "timespan": timespan,
+    })
+    raw, final_url = _get(url, headers={"Accept": "application/json"})
+    data = json.loads(raw)
+    results = []
+    for item in data.get("articles", [])[:8]:
+        link = str(item.get("url") or "")
+        if link.startswith("https://"):
+            results.append({"title": _text(item.get("title"), 280), "url": link,
+                            "domain": _text(item.get("domain"), 120), "published_at": item.get("seendate")})
+    return {"company": company, "timespan": timespan, "results": results,
+            "source_url": final_url,
+            "note": "Discovery only: GDELT results may be news about transcripts rather than full transcript text. Fetch and verify the original source; do not infer management commentary from a headline."}
+
 TOOL_FUNCTIONS = {
     "web_search": web_search, "fetch_url": fetch_url, "search_wikipedia": search_wikipedia,
     "search_crossref": search_crossref, "search_europe_pmc": search_europe_pmc,
@@ -413,6 +778,11 @@ TOOL_FUNCTIONS = {
     "search_stackoverflow": search_stackoverflow, "search_scholarly_papers": search_scholarly_papers,
     "fetch_pdf": fetch_pdf, "fetch_github_file": fetch_github_file,
     "search_github_issues": search_github_issues, "search_npm_packages": search_npm_packages,
+    "finance_quote": finance_quote, "finance_price_history": finance_price_history,
+    "search_financial_news": search_financial_news,
+    "sec_company_facts": sec_company_facts, "sec_filings": sec_filings,
+    "sec_insider_transactions": sec_insider_transactions, "macro_economic_series": macro_economic_series,
+    "search_earnings_call_transcripts": search_earnings_call_transcripts,
 }
 
 def execute_tool_call(call):
