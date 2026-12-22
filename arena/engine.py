@@ -5,7 +5,7 @@ import time
 from collections import deque
 from datetime import datetime, timezone
 
-from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
+from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator, repair_agent_response
 from .research import (search_papers, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
 from .internet import execute_tool_call, TOOL_CATALOG
 from .evaluation import evaluate_report
@@ -180,6 +180,36 @@ def build_deterministic_synthesis(task, conversation, error):
     return "\n".join(lines)
 
 
+
+def append_verbatim_evidence(text, papers, force_refs=None, max_refs=3):
+    """Attach exact abstract excerpts for cited references; never paraphrase source text."""
+    content = str(text or "").rstrip()
+    refs = set(force_refs or [])
+    refs.update("R" + value for value in re.findall(r"\\[(R\\d+)(?:-P\\d+)?\\]", content))
+    if not refs:
+        refs = {"R" + str(index) for index in range(1, min(len(papers), max_refs) + 1)}
+    existing = set(re.findall(r"Evidence\\s+\\[(R\\d+)\\]", content, re.I))
+    lines = []
+    for ref in sorted(refs, key=lambda value: int(value[1:]) if value[1:].isdigit() else 999)[:max_refs]:
+        if ref in existing or not ref.startswith("R") or not ref[1:].isdigit():
+            continue
+        index = int(ref[1:]) - 1
+        if index < 0 or index >= len(papers):
+            continue
+        abstract = str(papers[index].get("abstract") or "")
+        sentences = [part.strip() for part in re.split(r"(?<=[.!?])\\s+", abstract) if part.strip()]
+        excerpt = next((part for part in sentences if 8 <= len(re.findall(r"\\b[\\w'-]+\\b", part)) <= 120), "")
+        if not excerpt:
+            words = abstract.split()
+            excerpt = " ".join(words[:100]) if len(words) >= 8 else ""
+        if excerpt and 8 <= len(re.findall(r"\\b[\\w'-]+\\b", excerpt)) <= 120:
+            lines.append(f'Evidence [{ref}]: "{excerpt}"')
+    if not lines:
+        return content
+    return content + "\\n\\nRetrieved abstract excerpts (verbatim; abstract-level only, not semantic claim verification):\\n" + "\\n".join(lines)
+
+
+
 def execute(client, task, models, max_calls=12, max_tokens=500):
     if max_calls not in (6, 10, 12, 16):
         raise ValueError("max_calls must be one of 6, 10, 12 or 16")
@@ -250,7 +280,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
 
     initial_roles = order_initial_agents(task, resolve_initial_agents(task))
     # Reserve one call for synthesis and one for a compact recovery attempt.
-    agent_call_slots = max_calls - 2
+    agent_call_slots = max(1, max_calls - 4)  # preserve two bounded repair slots and two synthesis slots
     scheduled_roles = initial_roles[:agent_call_slots]
     deferred_roles = initial_roles[agent_call_slots:]
     pending = deque((role, None) for role in scheduled_roles)
@@ -294,7 +324,11 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
     followup_roles = set()
 
     # Reserve two requests for final synthesis plus one compact recovery attempt.
-    while pending and calls_used < max_calls - 2:
+    while calls_used < max_calls - 2:
+        if not pending:
+            if not deferred_roles:
+                break
+            pending.append((deferred_roles.pop(0), None))
         role, task_id = pending.popleft()
         queued.discard(role)
         if role in FINAL_ONLY_ROLES or turns_by_agent[role] >= 2 or (turns_by_agent[role] >= 1 and role not in followup_roles):
@@ -322,6 +356,18 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             status = "error"
         record_inference(role, result if call_error is None else None, call_error)
 
+        # Spend a bounded spare call to repair malformed/truncated specialist JSON.
+        if status == "ok" and not result.get("protocol_valid", False) and result.get("raw_text") and calls_used < max_calls - 2:
+            try:
+                repaired = repair_agent_response(
+                    client, role, result.get("raw_text", ""), models.get(role, model),
+                    max_tokens=min(max_tokens, 350),
+                )
+                record_inference(role + ":protocol_repair", repaired)
+                result = repaired
+            except Exception as repair_error:
+                record_inference(role + ":protocol_repair", error=repair_error)
+
         if status == "ok" and not result.get("protocol_valid", False):
             status = "error"
             result["message"] = str(result.get("message", ""))[:1200] or "Agent returned malformed or truncated protocol JSON."
@@ -346,6 +392,9 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             result["to"] = []
             result["tasks"] = []
             result["tool_calls"] = []
+        if status == "ok":
+            result["message"] = append_verbatim_evidence(result.get("message", ""), merged_papers)
+
         sequence = len(report["conversation"]) + 1
         tool_requests = result.get("tool_calls", []) if status == "ok" else []
         tool_requests = tool_requests[:2] if isinstance(tool_requests, list) else []
@@ -508,6 +557,8 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
                     "synthesis_mode": "evidence_preserving_fallback",
                     "synthesis_warning": str(first_error)[:500],
                 }
+    if final.get("status") == "ok":
+        final["text"] = append_verbatim_evidence(final.get("text", ""), merged_papers)
     report["final_summary"] = final
     report["inference_metrics"] = inference_metrics
     # Populate authoritative call counters before quality diagnostics consume them.
