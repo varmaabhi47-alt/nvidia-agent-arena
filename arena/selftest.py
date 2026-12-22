@@ -10,6 +10,7 @@ from .research import fetch_open_access_full_text, expand_openalex_citation_grap
 from .evaluation import audit_metric_claims, audit_transfer_assessments, audit_synthesis_claims, evaluate_report
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https, _normalize_search_query, _normalize_public_url
 from .sandbox import validate_patch
+from .candidate_gate import build_candidate_packets
 from .client import NvidiaClient
 import inspect
 from types import SimpleNamespace
@@ -856,7 +857,92 @@ def test_deterministic_synthesis_deduplicates_candidates_and_preserves_role_owne
     assert "missing roles=mechanism_engineer" in summary
 
 
+def test_candidate_packet_gate_rejects_weak_or_unroutable_candidates():
+    # A generic mission wrapper is not a scientific question and must not become
+    # a keyword soup that seeds unrelated literature searches.
+    generic = (
+        "Perform a complete scientific research mission. Discover cross-field "
+        "candidates and require independent mechanism, first-principles and "
+        "verification assessments."
+    )
+    assert build_research_query(generic) == ""
+
+    source = {
+        "reference": "R1",
+        "title": "Protein folding in cellular environments",
+        "abstract": (
+            "Protein folding depends on gene regulation and cellular conditions. "
+            "Current protein folding models use experimental observations to infer "
+            "molecular structures and conformational states."
+        ),
+        "full_text_status": "abstract_only",
+    }
+    method = {
+        "reference": "R2",
+        "title": "Diffusion neural networks for protein folding under sparse observations",
+        "abstract": (
+            "We introduce diffusion models and neural networks that infer protein "
+            "folding states from sparse observations, with uncertainty estimates "
+            "and iterative denoising."
+        ),
+        "full_text_status": "abstract_only",
+    }
+    gap = {
+        "gap_id": "G1", "source_reference": "R1",
+        "statement": (
+            "A major limitation is that current protein folding models cannot "
+            "represent conformational uncertainty across sparse experimental observations."
+        ),
+    }
+    candidate = {
+        "gap_id": "G1", "source_reference": "R1", "method_reference": "R2",
+        "method_title": method["title"], "score": 0.7,
+    }
+    accepted = build_candidate_packets(
+        [candidate], [gap], [source, method],
+        task_query="protein folding diffusion model",
+    )
+    assert accepted["status"] == "ready"
+    assert len(accepted["packets"]) == 1
+    packet = accepted["packets"][0]
+    assert packet["source_field"] != packet["method_field"]
+    assert len(packet["matched_terms"]) >= 3
+    assert packet["status"] == "ready_for_independent_assessment"
+
+    # A generic rhetorical "however" is not an explicit research gap.
+    weak_gap = dict(gap, statement=(
+        "However, participants are volunteers and no financial incentives are offered."
+    ))
+    rejected = build_candidate_packets(
+        [candidate], [weak_gap], [source, method],
+        task_query="protein folding diffusion model",
+    )
+    assert rejected["status"] == "blocked_no_valid_candidate_packets"
+    assert any("explicit limitation" in item["reason"] for item in rejected["rejected"])
+
+    # Missing source records, same-field methods, and unrelated task terms fail closed.
+    no_task = build_candidate_packets([candidate], [gap], [source, method], task_query="")
+    assert no_task["status"] == "blocked_no_valid_candidate_packets"
+    missing_source = build_candidate_packets(
+        [dict(candidate, source_reference="R99")], [gap], [source, method],
+        task_query="protein folding diffusion model",
+    )
+    assert missing_source["status"] == "blocked_no_valid_candidate_packets"
+
+    # The extractor ignores discourse-only transitions but retains explicit limits.
+    extracted = extract_research_gaps([
+        {"title": "A study", "abstract": weak_gap["statement"]},
+        {"title": "Protein folding", "abstract": (
+            "A major limitation is that protein folding models cannot represent "
+            "conformational uncertainty across sparse experimental observations."
+        )},
+    ])
+    assert len(extracted) == 1
+    assert "limitation" in extracted[0]["statement"].lower()
+
+
 def run_tests():
+    test_candidate_packet_gate_rejects_weak_or_unroutable_candidates()
     test_cross_source_paper_identity_deduplication()
     test_arxiv_search_relaxes_once_when_strict_query_is_empty()
     test_scholarly_search_uses_bounded_provider_fallbacks()
