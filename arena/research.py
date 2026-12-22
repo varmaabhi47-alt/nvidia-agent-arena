@@ -483,7 +483,7 @@ def fetch_open_access_full_text(papers, max_papers=5, max_bytes=12000000, max_pa
                     # limitations/future work; these sections commonly occur late.
                     priority_pages = list(range(min(6, len(page_text))))
                     for page_index, page in enumerate(page_text):
-                        if re.search(r"(?i)\\b(?:limitations?|future work|future research|discussion|conclusion)\\b", page):
+                        if re.search(r"(?i)\b(?:limitations?|future work|future research|discussion|conclusion)\b", page):
                             priority_pages.append(page_index)
                     selected_pages = []
                     seen_pages = set()
@@ -494,7 +494,7 @@ def fetch_open_access_full_text(papers, max_papers=5, max_bytes=12000000, max_pa
                         selected_pages.append(page_text[page_index])
                         if sum(len(part) for part in selected_pages) >= max_chars:
                             break
-                    extracted = _clean("\\n".join(selected_pages), max_chars)
+                    extracted = _clean("\n".join(selected_pages), max_chars)
                     if len(extracted) < 250:
                         raise ValueError("Insufficient extractable text")
                     record = {
