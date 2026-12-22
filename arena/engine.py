@@ -545,8 +545,9 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                 for item in result.get("transfer_assessments", []) if isinstance(item, dict)
             }
             if expected_pairs and not expected_pairs.issubset(returned_pairs):
-                status = "error"
-                result["message"] = "Assigned targeted recovery incomplete: one or more missing candidate contributions were not returned."
+                # Preserve valid pairs returned in this recovery; unresolved ones
+                # remain visibly incomplete in the deterministic report gate.
+                result["message"] = "Targeted recovery was partial; unresolved candidate pairs remain incomplete."
                 result["quality_flags"] = ["assessment_task_not_completed"]
                 result["to"] = []
                 result["tasks"] = []
