@@ -97,7 +97,15 @@ def audit_synthesis_claims(report):
                  (author.casefold()[:-7], year) in known_author_year)
     ]
     known_urls = {str(p.get("url", "")).rstrip(".,)") for p in papers if p.get("url")}
-    urls = re.findall(r"https?://[^\s)\]>]+", content)
+    # URLs inside verbatim source excerpts are evidence payload, not bibliography entries.
+    # Keep auditing ordinary synthesis/bibliography URLs while excluding quoted evidence.
+    bibliography_text = re.sub(
+        r'Evidence\\s+\\[R\\d+\\]:\\s*".*?"',
+        "",
+        content,
+        flags=re.I | re.S,
+    )
+    urls = re.findall(r"https?://[^\\s)\\]>]+", bibliography_text)
     unverified_urls = [url for url in urls if url.rstrip(".,)") not in known_urls]
     has_five_sigma = bool(re.search(r"five[- ]sigma|5\s*σ|5\s*sigma", content, re.I))
     has_three_sigma = bool(re.search(r"three[- ]sigma|3\s*σ|3\s*sigma", content, re.I))
