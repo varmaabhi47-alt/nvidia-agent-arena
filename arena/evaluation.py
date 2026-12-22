@@ -10,7 +10,7 @@ from .contracts import merge_assessment_contributions
 
 _METRIC_TERMS = re.compile(r"\b(accuracy|precision|recall|f1|latency|throughput|success rate|error rate|improvement|reduction|performance|benchmark score)\b", re.I)
 _NUMBER = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?\s*(?:%|ms|milliseconds?|seconds?|s\b|x\b)?", re.I)
-_QUALIFIERS = re.compile(r"\b(target|targeted|goal|proposed|hypothesized|hypothesis|estimate|estimated|projected|simulation|simulated|not measured|unverified|illustrative|example|aims? to|could|may|might)\b", re.I)
+_QUALIFIERS = re.compile(r"\b(target|targeted|goal|proposed|hypothesized|hypothesis|estimate|estimated|projected|simulation|simulated|not measured|unverified|illustrative|example|e\.g\.|for example|such as|success criteria|acceptance criteria|requirement|target value|threshold|aims? to|could|may|might)\b", re.I)
 
 
 def audit_metric_claims(report):
@@ -19,9 +19,14 @@ def audit_metric_claims(report):
     content = str(final.get("text", "")) if isinstance(final, dict) else ""
     flagged = []
     for sentence in re.split(r"(?<=[.!?])\s+|\n+", content):
+        stripped = sentence.strip()
+        # Source quotations and requirement/acceptance text describe evidence or
+        # targets; they are not claims that a measured result was achieved.
+        if re.match(r"^(?:Evidence\\s+\\[R\\d+\\]|Constraints?\\s*=|Acceptance criteria\\s*:)", stripped, re.I):
+            continue
         if _METRIC_TERMS.search(sentence) and _NUMBER.search(sentence):
             if not _QUALIFIERS.search(sentence):
-                flagged.append(sentence.strip()[:300])
+                flagged.append(stripped[:300])
     return {"passed": not flagged, "flagged_claims": flagged, "scope": "heuristic review; not semantic fact verification"}
 
 
@@ -135,9 +140,16 @@ def evaluate_report(report):
         if item.get("from") not in ("",) and not str(item.get("from", "")).startswith("internet_tool:")
     ]
     agent_messages = [item for item in agent_messages if item.get("status") != "tool_result"]
-    total_agents = len(agent_messages)
-    protocol_valid = sum(bool(item.get("protocol_valid")) for item in agent_messages)
-    agent_errors = sum(item.get("status") != "ok" for item in agent_messages)
+    # Judge each agent by its latest terminal turn. A failed attempt that was
+    # subsequently repaired remains visible in the transcript, but must not
+    # count as a permanently failed agent or invalid final protocol.
+    latest_by_agent = {}
+    for item in agent_messages:
+        latest_by_agent[str(item.get("from"))] = item
+    terminal_agent_messages = list(latest_by_agent.values())
+    total_agents = len(terminal_agent_messages)
+    protocol_valid = sum(bool(item.get("protocol_valid")) for item in terminal_agent_messages)
+    agent_errors = sum(item.get("status") != "ok" for item in terminal_agent_messages)
 
     papers = report.get("research", {}).get("papers", [])
     valid_refs = {f"R{i}" for i in range(1, len(papers) + 1)}

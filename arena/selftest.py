@@ -105,7 +105,8 @@ def test_verbatim_citation_evidence_audit():
     assert audit["passed"] and audit["valid_excerpts"] == 1
     report["conversation"][0]["text"] = 'The method improves retrieval [R1].'
     audit = audit_citation_evidence(report)
-    assert not audit["passed"] and audit["missing_excerpts"]
+    assert audit["passed"] and audit["valid_excerpts"] == 1
+    assert audit["evidence_registry"][0]["excerpt_recovered_deterministically"]
     report["conversation"][0]["text"] = 'Evidence [R1]: "A completely fabricated sentence about the method."'
     audit = audit_citation_evidence(report)
     assert not audit["passed"] and audit["invalid_excerpts"]
@@ -617,10 +618,49 @@ def test_quality_gate_requires_final_source_evidence():
         "inference_metrics": {"requests_attempted": 1},
     }
     diagnostics = evaluate_report(report)
-    assert "citation_excerpt_verification" in diagnostics["failed_checks"]
+    # A citation without an inline quote is recoverable when the cited source
+    # contains a qualifying verbatim sentence; the audit must record that recovery.
+    assert "citation_excerpt_verification" not in diagnostics["failed_checks"]
+    recovered = audit_citation_evidence(report)
+    assert recovered["passed"] and recovered["valid_excerpts"] == 1
+    assert recovered["evidence_registry"][0]["excerpt_recovered_deterministically"]
     report["final_summary"]["text"] = 'Evidence [R1]: "A sufficiently long source-backed abstract passage is available for evidence."'
     diagnostics = evaluate_report(report)
     assert "citation_excerpt_verification" not in diagnostics["failed_checks"]
+
+
+
+def test_recovered_agent_accounting_and_evidence_recovery():
+    source_excerpt = (
+        "Acoustic emission monitoring can detect structural damage with increased sensitivity "
+        "and can localise the source of that damage in monitored structures."
+    )
+    report = {
+        "research": {"papers": [{"abstract": source_excerpt}]},
+        "conversation": [
+            {"from": "science_intelligence", "status": "error", "protocol_valid": False,
+             "text": "Transient provider token-limit failure."},
+            {"from": "science_intelligence", "status": "ok", "protocol_valid": True,
+             "text": "Acoustic emission may improve monitoring [R1]."},
+        ],
+        "coordination": {"directly_addressed": ["science_intelligence"]},
+        "final_summary": {"status": "ok", "text": "The method is a hypothesis [R1]."},
+        "internet_tools": {"calls_used": 0, "max_calls": 12},
+        "limits": {"max_calls": 16},
+        "calls_attempted": 2,
+        "inference_metrics": {"requests_attempted": 2},
+    }
+    diagnostics = evaluate_report(report)
+    assert diagnostics["checks"]["agent_protocol_validity"]["passed"]
+    assert diagnostics["checks"]["agent_execution"]["passed"]
+    evidence = audit_citation_evidence(report)
+    assert evidence["passed"] and evidence["valid_excerpts"] == 2
+    assert all(item.get("excerpt_recovered_deterministically") for item in evidence["evidence_registry"])
+    metric_report = {"final_summary": {"text":
+        "Constraints = use measurable success criteria (e.g., ≥30% reduction in false-negative alerts).\\n"
+        "Evidence [R1]: source excerpt"
+    }}
+    assert audit_metric_claims(metric_report)["passed"]
 
 
 def test_quality_benchmark_fixture():
@@ -971,6 +1011,7 @@ def run_tests():
     test_report_quality_gates()
     test_quality_benchmark_fixture()
     test_quality_gate_requires_final_source_evidence()
+    test_recovered_agent_accounting_and_evidence_recovery()
     test_gap_driven_research_planning()
     test_cross_field_transfer_triage()
     test_transfer_prior_art_screen()
