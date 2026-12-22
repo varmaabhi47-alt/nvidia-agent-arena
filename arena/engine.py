@@ -608,12 +608,25 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                     {"gap_id": item.get("gap_id"), "method_reference": item.get("method_reference")}
                     for item in missing_candidates
                 ]
-                assessor_roles = ("mechanism_engineer", "first_principles_engineer", "verification_engineer")
-                available_assessors = [
-                    assessor for assessor in assessor_roles
-                    if turns_by_agent[assessor] < 2 and assessor not in queued
-                ]
-                for candidate, assessor in zip(missing_candidates[:3], available_assessors):
+                role_fields = {
+                    "mechanism_engineer": {"mechanism", "assumptions", "target_domain_constraints", "predicted_effect"},
+                    "first_principles_engineer": {"variables", "governing_equations", "derivation_steps", "dimensional_consistency", "boundary_conditions"},
+                    "verification_engineer": {"falsification_test", "failure_criteria", "prior_art_status", "evidence_refs"},
+                }
+                completion_by_key = {
+                    (item.get("gap_id"), item.get("method_reference")): item
+                    for item in merge_assessment_contributions(report["conversation"])
+                }
+                for candidate in missing_candidates[:3]:
+                    key = (candidate.get("gap_id"), candidate.get("method_reference"))
+                    missing_fields = set(completion_by_key.get(key, {}).get("missing_fields", []))
+                    assessor = next((
+                        name for name, fields in role_fields.items()
+                        if missing_fields.intersection(fields)
+                        and turns_by_agent[name] < 2 and name not in queued
+                    ), None)
+                    if assessor is None:
+                        continue
                     recovery_task = "transfer-assessment-recovery:" + str(candidate.get("gap_id")) + ":" + str(candidate.get("method_reference"))
                     pending.appendleft((assessor, recovery_task))
                     queued.add(assessor)
