@@ -130,7 +130,7 @@ class AgentMessage(BaseModel):
             raise ValueError("recipients must be non-empty strings")
         return values
 
-def agent_message_model_for_role(role, require_assessments=True):
+def agent_message_model_for_role(role, require_assessments=False):
     """Build the provider-facing JSON schema with the exact assessment model for this role."""
     assessment_type = ROLE_ASSESSMENT_MODELS.get(role, dict)
     return create_model(
