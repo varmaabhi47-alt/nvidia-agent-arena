@@ -566,7 +566,8 @@ def retrieve_abstract_passages(task, papers, per_paper=3):
 
 _GAP_MARKERS = (
     "limitation", "limitations", "future work", "further work", "remains unclear",
-    "remain unclear", "remains an open", "open problem", "not address",
+    "remain unclear", "remains an open", "remains challenging", "remains a challenge",
+    "open problem", "not address",
     "does not address", "do not address", "not addressed", "cannot address",
     "unable to", "lack of", "limited by", "we leave", "left for future",
     "requires further", "needs further", "not been studied", "not previously",
