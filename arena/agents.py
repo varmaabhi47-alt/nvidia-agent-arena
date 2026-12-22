@@ -243,7 +243,7 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
             for item in validated_payload.get("transfer_assessments", []):
                 key = (item.get("gap_id"), item.get("method_reference"))
                 if all(key):
-                    preserved_assessments[key] = item
+                    preserved_assessments[key] = {**preserved_assessments.get(key, {}), **item}
             if not validation_errors:
                 break
         if not raw:
@@ -252,7 +252,7 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         for item in validated_payload.get("transfer_assessments", []):
             key = (item.get("gap_id"), item.get("method_reference"))
             if all(key):
-                preserved_assessments[key] = item
+                preserved_assessments[key] = {**preserved_assessments.get(key, {}), **item}
     attempts = len(attempt_metrics)
     final_response["transport_attempts"] = attempts
     final_response["attempt_metrics"] = attempt_metrics
