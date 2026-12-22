@@ -652,7 +652,7 @@ def test_recovered_agent_accounting_and_evidence_recovery():
     assert all(item.get("excerpt_recovered_deterministically") for item in evidence["evidence_registry"])
     metric_report = {"final_summary": {"text":
         "Constraints = use measurable success criteria (e.g., ≥30% reduction in false-negative alerts).\\n"
-        "Evidence [R1]: \\"" + source_excerpt + "\\""
+        "Evidence [R1]: source excerpt"
     }}
     assert audit_metric_claims(metric_report)["passed"]
 
