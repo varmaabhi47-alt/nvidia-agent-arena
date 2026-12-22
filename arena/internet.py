@@ -410,7 +410,7 @@ def search_npm_packages(args):
 def _finance_symbol(args):
     raw = args.get("symbol") or args.get("ticker") or ""
     symbol = str(raw).strip().upper()
-    if not re.fullmatch(r"\\^?[A-Z0-9][A-Z0-9.^=-]{0,19}", symbol):
+    if not re.fullmatch(r"[\\^A-Z0-9][A-Z0-9.^=-]{0,19}", symbol):
         raise ValueError("Provide a valid public ticker symbol, such as AAPL, RELIANCE.NS, ^GSPC, or BTC-USD.")
     return symbol
 
