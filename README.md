@@ -157,7 +157,9 @@ Previous role mentions such as `@literature_scout`, `@lead_researcher`, and `@sk
 
 - The agents are separate model API calls, not continuously thinking minds. Malformed specialist outputs are retried from a protected recovery reserve; mechanism-assessment recovery is prioritized.
 - Agents have bounded read-only web search, public page retrieval, scholarly metadata, public knowledge, GitHub discovery, and Hugging Face discovery. They do not yet download and inspect full paper PDFs, run experiments, or execute generated code. Agents can propose code and tests, but must not claim those were performed.
-- Research queries are extracted from the core research question, not the mission title or boilerplate. Search results must pass a stronger multi-term relevance filter.\n- Final aggregation is deterministic: it preserves specialist findings, lists assessed and unassessed transfer candidates, and attaches exact retrieved excerpts. It does not ask a long-context coordinator to summarize multiple chunks.\n- Treat outputs as hypotheses and plans until independently verified.
+- Research queries are extracted from the core research question, not the mission title or boilerplate. Search results must pass a stronger multi-term relevance filter.
+- Final aggregation is deterministic: it preserves specialist findings, lists assessed and unassessed transfer candidates, and attaches exact retrieved excerpts. It does not ask a long-context coordinator to summarize multiple chunks.
+- Treat outputs as hypotheses and plans until independently verified.
 - No paid-provider fallback, automatic billing, purchases, or background agent loop.
 - The selected per-call output-token cap is passed through to the model request; 700 tokens is not an unlimited completion allowance.
 - Reports are retained as Actions artifacts for 7 days.
