@@ -14,16 +14,22 @@ from pypdf import PdfReader
 
 USER_AGENT = "NVIDIA-Agent-Arena/0.1 (public research discovery)"
 STOP = {
-    "about", "after", "again", "also", "and", "any", "are", "build", "could",
-    "design", "does", "find", "from", "give", "help", "into", "make", "need",
-    "our", "paper", "papers", "please", "research", "should", "that", "their",
-    "them", "then", "there", "these", "this", "those", "using", "what", "when",
-    "where", "which", "with", "would", "your", "agent", "agents", "system",
-    "investigate", "difficult", "problem", "identify", "leads", "challenge",
-    "assumptions", "propose", "falsifiable", "tests", "test", "ideas", "solutions",
-    "candidate", "candidates", "relevant", "initial", "first", "concrete", "specific",
-    "explore", "understand", "analyze", "analysis", "possible", "approach", "approaches",
-    "design", "make", "find", "give", "help", "research", "papers", "paper", "please",
+    "about", "above", "after", "again", "also", "although", "among", "and", "any",
+    "are", "around", "because", "been", "before", "being", "between", "both", "build",
+    "but", "can", "complete", "concrete", "could", "design", "did", "does", "doing",
+    "discover", "discovery", "field", "fields", "find", "first", "for", "from", "give",
+    "help", "however", "identify", "ideas", "independent", "initial", "into", "make",
+    "mechanism", "mechanisms", "mission", "need", "our", "paper", "papers", "perform",
+    "please", "possible", "principle", "principles", "problem", "propose", "relevant",
+    "require", "required", "requires", "research", "scientific", "should", "specific",
+    "system", "systems", "that", "their", "them", "then", "there", "these", "this",
+    "those", "verification", "assessment", "assessments", "using", "what", "when",
+    "where", "which", "with", "would", "your", "agent", "agents", "investigate",
+    "difficult", "leads", "challenge", "assumptions", "falsifiable", "tests", "test",
+    "solutions", "candidate", "candidates", "explore", "understand", "analyze",
+    "analysis", "approach", "approaches", "the", "a", "an", "of", "to", "in", "on",
+    "by", "as", "at", "or", "not", "no", "is", "it", "its", "was", "were", "be",
+    "has", "have", "had", "do", "if", "than", "such", "other", "more",
 }
 
 def _get(url, timeout=12, max_bytes=2_000_000):
@@ -560,10 +566,12 @@ def retrieve_abstract_passages(task, papers, per_paper=3):
 
 _GAP_MARKERS = (
     "limitation", "limitations", "future work", "further work", "remains unclear",
-    "remain unclear", "remains challenging", "remains a challenge", "open problem",
-    "not address", "does not address", "do not address", "cannot", "unable to",
-    "lack of", "limited by", "we leave", "left for future", "requires further",
-    "need to", "needs to", "however", "although", "despite",
+    "remain unclear", "remains an open", "open problem", "not address",
+    "does not address", "do not address", "not addressed", "cannot address",
+    "unable to", "lack of", "limited by", "we leave", "left for future",
+    "requires further", "needs further", "not been studied", "not previously",
+    "not been previously", "prohibitively expensive", "prohibitively costly",
+    "infeasible", "prohibitive cost",
 )
 _GAP_STOP = STOP | {
     "however", "although", "despite", "future", "work", "limitation", "limitations",
@@ -583,7 +591,8 @@ def extract_research_gaps(papers, max_gaps=3):
                 continue
             terms = [token for token in re.findall(r"[a-z][a-z0-9-]{2,}", lowered)
                      if token not in _GAP_STOP]
-            if len(set(terms)) < 3:
+            # A gap needs an explicit limitation cue and >=4 content terms.
+            if len(set(terms)) < 4:
                 continue
             key = re.sub(r"[^a-z0-9]+", " ", lowered).strip()
             if key in seen:
@@ -596,7 +605,7 @@ def extract_research_gaps(papers, max_gaps=3):
                 "source_reference": f"R{paper_index}",
                 "source_title": _clean(paper.get("title"), 200),
                 "statement": _clean(sentence, 600),
-                "query": "methods addressing " + " ".join(query_terms),
+                "query": " ".join(query_terms),
                 "evidence_level": "abstract_only",
                 "status": "candidate_gap_not_validated",
             })
