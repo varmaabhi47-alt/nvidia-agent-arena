@@ -228,7 +228,7 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         response = client.chat(
             model, repair_system, repair_user, max_tokens, 0.2,
             reasoning_budget=min(384, max(128, max_tokens // 4)),
-            output_schema=agent_message_model_for_role(role),
+            output_schema=agent_message_model_for_role(role, require_assessments=bool(expected_candidate_pairs)),
         )
         final_response = dict(response or {})
         attempt_metrics.append({
