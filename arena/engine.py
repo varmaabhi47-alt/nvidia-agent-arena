@@ -445,16 +445,22 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
             agent_output_tokens = min(1200, max(128, max_tokens))
             agent_task = task
             agent_research_context = research_context
-            if isinstance(task_id, str) and task_id.startswith("transfer-assessment-recovery:"):
-                _, gap_id, method_reference = task_id.split(":", 2)
-                candidates = [
-                    item for item in report.get("research", {}).get("cross_field_candidates", [])
-                    if item.get("gap_id") == gap_id and item.get("method_reference") == method_reference
-                ][:1]
-                gaps_for_assessment = [
-                    item for item in report.get("research", {}).get("research_gaps", [])
-                    if item.get("gap_id") == gap_id
-                ]
+            if isinstance(task_id, str) and task_id == "transfer-assessment-recovery:all":
+                completion_by_key = {
+                    (item.get("gap_id"), item.get("method_reference")): item
+                    for item in merge_assessment_contributions(report["conversation"])
+                }
+                owned_fields = ROLE_FIELDS.get(role, set())
+                candidates = []
+                for candidate in report.get("research", {}).get("cross_field_candidates", []):
+                    key = (candidate.get("gap_id"), candidate.get("method_reference"))
+                    completion = completion_by_key.get(key, {})
+                    if role in set(completion.get("missing_roles", ROLE_ASSESSMENT_MODELS)) or set(completion.get("missing_fields", [])).intersection(owned_fields):
+                        candidates.append(candidate)
+                candidates = candidates[:3]
+                gaps_by_id = {
+                    item.get("gap_id"): item for item in report.get("research", {}).get("research_gaps", [])
+                }
                 papers_by_ref = {
                     paper.get("reference"): paper for paper in report.get("research", {}).get("papers", [])
                 }
@@ -463,8 +469,8 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                     refs.add(candidate.get("source_reference"))
                     refs.add(candidate.get("method_reference"))
                 focused = {
-                    "candidate_transfer": candidates[0] if candidates else {},
-                    "source_gap": gaps_for_assessment[0] if gaps_for_assessment else {},
+                    "candidate_transfers": candidates,
+                    "source_gaps": [gaps_by_id[key] for key in dict.fromkeys(item.get("gap_id") for item in candidates) if key in gaps_by_id],
                     "relevant_sources": [
                         {key: paper.get(key) for key in ("reference", "title", "abstract", "full_text", "full_text_status", "url")}
                         for ref in sorted(refs) if (paper := papers_by_ref.get(ref))
@@ -475,12 +481,13 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                     ],
                 }
                 agent_task += (
-                    "\n\nMANDATORY SINGLE-CANDIDATE RECOVERY: Return exactly ONE complete structured "
-                    "transfer_assessment for this candidate pair. Do not merely describe a plan. If evidence "
-                    "is insufficient, complete every field with explicit unknown/insufficient-evidence statements; "
-                    "never invent equations or support. Candidate data: " + json.dumps(focused, ensure_ascii=False)[:5000]
+                    "\n\nMANDATORY TARGETED RECOVERY: Return one complete role-scoped structured "
+                    "transfer_assessment for EACH listed candidate pair. Repair only your role's missing "
+                    "fields and preserve valid earlier contributions. Use explicit INSUFFICIENT_EVIDENCE: "
+                    "or NOT_APPLICABLE: reasons where justified; never invent equations or support. Candidate data: "
+                    + json.dumps(focused, ensure_ascii=False)[:6500]
                 )
-                agent_research_context = "Assess only the single candidate pair and source excerpts embedded in the mandatory recovery task."
+                agent_research_context = "Assess only candidate pairs and source excerpts embedded in the mandatory recovery task."
             result = run_agent_turn(
                 client, role, agent_task, report["conversation"],
                 models.get(role, model), agent_output_tokens, owned_tasks=owned, research_context=agent_research_context,
@@ -521,24 +528,42 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
             result["to"] = []
             result["tasks"] = []
             result["tool_calls"] = []
-        if status == "ok" and isinstance(task_id, str) and task_id.startswith("transfer-assessment-recovery:"):
-            _, expected_gap, expected_method = task_id.split(":", 2)
-            matching = [
-                item for item in result.get("transfer_assessments", [])
-                if isinstance(item, dict) and item.get("gap_id") == expected_gap
-                and item.get("method_reference") == expected_method
-            ]
-            if not matching:
+        if status == "ok" and isinstance(task_id, str) and task_id == "transfer-assessment-recovery:all":
+            completion_by_key = {
+                (item.get("gap_id"), item.get("method_reference")): item
+                for item in merge_assessment_contributions(report["conversation"])
+            }
+            owned_fields = ROLE_FIELDS.get(role, set())
+            expected_pairs = {
+                (item.get("gap_id"), item.get("method_reference"))
+                for item in report.get("research", {}).get("cross_field_candidates", [])
+                if role in set(completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_roles", ROLE_ASSESSMENT_MODELS))
+                or set(completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_fields", [])).intersection(owned_fields)
+            }
+            returned_pairs = {
+                (item.get("gap_id"), item.get("method_reference"))
+                for item in result.get("transfer_assessments", []) if isinstance(item, dict)
+            }
+            if expected_pairs and not expected_pairs.issubset(returned_pairs):
                 status = "error"
-                result["message"] = "Assigned transfer-assessment task incomplete: no role-scoped structured assessment was returned."
+                result["message"] = "Assigned targeted recovery incomplete: one or more missing candidate contributions were not returned."
                 result["quality_flags"] = ["assessment_task_not_completed"]
                 result["to"] = []
                 result["tasks"] = []
                 result["tool_calls"] = []
         if status == "ok" and role in {"mechanism_engineer", "first_principles_engineer", "verification_engineer"}:
-            if isinstance(task_id, str) and task_id.startswith("transfer-assessment-recovery:"):
-                _, expected_gap, expected_method = task_id.split(":", 2)
-                required_pairs = {(expected_gap, expected_method)}
+            if isinstance(task_id, str) and task_id == "transfer-assessment-recovery:all":
+                completion_by_key = {
+                    (item.get("gap_id"), item.get("method_reference")): item
+                    for item in merge_assessment_contributions(report["conversation"])
+                }
+                owned_fields = ROLE_FIELDS.get(role, set())
+                required_pairs = {
+                    (item.get("gap_id"), item.get("method_reference"))
+                    for item in report.get("research", {}).get("cross_field_candidates", [])
+                    if role in set(completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_roles", ROLE_ASSESSMENT_MODELS))
+                    or set(completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_fields", [])).intersection(owned_fields)
+                }
             else:
                 required_pairs = {
                     (item.get("gap_id"), item.get("method_reference"))
@@ -608,7 +633,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                     needs_recovery = assessor in missing_roles or bool(missing_fields.intersection(owned_fields))
                     if not needs_recovery or turns_by_agent[assessor] >= 2 or assessor in queued:
                         continue
-                    recovery_task = "transfer-assessment-recovery:" + str(key[0]) + ":" + str(key[1])
+                    recovery_task = "transfer-assessment-recovery:all"
                     pending.appendleft((assessor, recovery_task))
                     queued.add(assessor)
                     followup_roles.add(assessor)
