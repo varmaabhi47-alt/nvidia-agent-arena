@@ -28,6 +28,15 @@ def required_specialists(task):
     return []
 
 
+def prioritize_transfer_assessors(initial_roles, candidates):
+    """Put every required transfer assessor before general roles when candidates exist."""
+    roles = list(dict.fromkeys(initial_roles))
+    if not candidates:
+        return roles
+    assessors = ["mechanism_engineer", "first_principles_engineer", "verification_engineer"]
+    return [role for role in assessors if role in roles] + [role for role in roles if role not in assessors]
+
+
 def order_initial_agents(task, initial_roles):
     roles = list(dict.fromkeys(initial_roles))
     if is_implementation_task(task):
@@ -377,11 +386,9 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
     # When research has produced transfer candidates, the three accountable
     # assessors must receive first-turn slots before general organization roles.
     # Otherwise the budget can be spent on coordination while assessors are deferred.
-    if report.get("research", {}).get("cross_field_candidates"):
-        assessment_roles = ["mechanism_engineer", "first_principles_engineer", "verification_engineer"]
-        initial_roles = [role for role in assessment_roles if role in initial_roles] + [
-            role for role in initial_roles if role not in assessment_roles
-        ]
+    initial_roles = prioritize_transfer_assessors(
+        initial_roles, report.get("research", {}).get("cross_field_candidates", [])
+    )
     # Initial specialist allocation excludes protected retry and synthesis reserves.
     agent_call_slots = budget_plan["specialist_initial_slots"]
     scheduled_roles = initial_roles[:agent_call_slots]
