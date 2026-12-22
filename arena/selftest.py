@@ -543,9 +543,11 @@ def test_mechanism_transfer_assessment_gate():
     report = {"research": {"cross_field_candidates": [candidate]}, "conversation": parts}
     assert merge_assessment_contributions(parts)[0]["complete"]
     assert audit_transfer_assessments(report)["passed"]
-    parts[2]["transfer_assessments"][0]["evidence_refs"] = ["R1"]
+    parts[2]["transfer_assessments"][0]["evidence_refs"] = [
+        "INSUFFICIENT_EVIDENCE: no direct supporting references were retrieved."
+    ]
     audit = audit_transfer_assessments(report)
-    assert not audit["passed"] and "evidence_refs_must_include_source_and_method" in audit["missing_or_incomplete"][0]["missing_fields"]
+    assert audit["passed"] and audit["insufficient_evidence"][0]["limitation_fields"]
 
 
 def test_role_scoped_contracts_reject_wrong_schema():
@@ -662,7 +664,8 @@ def test_strict_agent_contract_and_transfer_batch():
     invalid = dict(valid)
     invalid["transfer_assessments"] = [dict(valid["transfer_assessments"][0], evidence_refs=["R1"])]
     normalized, errors = validate_agent_message(invalid, role="verification_engineer")
-    assert normalized is None and errors and any("evidence_refs" in item["field"] for item in errors)
+    assert normalized is not None and errors and not normalized["transfer_assessments"]
+    assert any("evidence_refs" in item["field"] for item in errors)
     too_many = dict(valid, transfer_assessments=valid["transfer_assessments"] * 6)
     normalized, errors = validate_agent_message(too_many, role="verification_engineer")
     assert normalized is None and errors
@@ -733,7 +736,8 @@ def test_failed_specialist_recovery_is_targeted_and_budgeted():
     assert 'protocol_repair_budget' in source
     assert 'transfer-assessment-recovery' in source
     assert 'pending.appendleft((assessor, recovery_task))' in source
-    assert 'MANDATORY SINGLE-CANDIDATE RECOVERY' in source
+    assert 'MANDATORY TARGETED RECOVERY' in source
+    assert 'required_fields_by_candidate' in source
     assert 'specialist_recovery_reserve' in source
     assert '"transport_attempts": attempts' in source
 
@@ -782,7 +786,7 @@ def run_tests():
     assert "task_board" in engine_source and "while pending" in engine_source
     assert "budget_plan" in engine_source and "build_deterministic_synthesis" in engine_source
     assert "SYNTHESIS SECTION" in engine_source and "research_acquisition_gate" in engine_source
-    assert "deterministic_evidence_preserving" in engine_source and "MANDATORY SINGLE-CANDIDATE RECOVERY" in engine_source
+    assert "deterministic_evidence_preserving" in engine_source and "MANDATORY TARGETED RECOVERY" in engine_source
     assert inspect.signature(execute).parameters["max_calls"].default == 16
     ordered = order_initial_agents("Investigate a scientific research question", list(ACTIVE_ROLES))
     assert "verification_engineer" in ordered[:10] and "red_team" in ordered[:10]
