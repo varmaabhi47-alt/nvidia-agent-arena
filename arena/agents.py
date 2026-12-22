@@ -148,8 +148,8 @@ def normalize_tool_request(value):
 
 def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_tasks=None,
                     research_context='No external papers were retrieved for this mission.',
-                    max_repair_attempts=1):
-    """Run one specialist turn with bounded, same-agent Pydantic repair."""
+                    max_repair_attempts=1, expected_candidate_pairs=None):
+    """Run one specialist turn with bounded, same-agent schema and task-completeness repair."""
     relevant = [m for m in conversation if m.get("status") in ("ok", "tool_result") or
                 (m.get("status") == "error" and m.get("protocol_valid") is False)]
     history = "\n\n".join(
@@ -165,8 +165,8 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         "Communicate directly with specialists; avoid repeating earlier contributions. "
         "For engineering and operations, question requirements, delete unnecessary steps, simplify what remains, accelerate the cycle, and automate only after the process is stable. "
         "State one concrete finding, evidence or assumptions, deliverable and next action. "
-        "Keep the message concise (45 words maximum), route to at most two specialists, "
-        "and use empty arrays when no tool, task or assessment is justified. "
+        "Keep the narrative message concise (45 words maximum); structured assessment objects are exempt. "
+        "Route to at most two specialists. Empty assessment arrays are allowed only when no candidate packet is supplied. "
         "Mechanism, first-principles, and verification specialists must each assess every supplied cross-field candidate separately, using exact gap_id and method_reference. Return one role-scoped transfer_assessment per candidate; never silently omit a candidate. When a candidate packet is supplied, structured transfer_assessments are the primary deliverable: spend output tokens on all candidate objects before writing narrative, and do not request tools or delegate work. If evidence is insufficient, use INSUFFICIENT_EVIDENCE: followed by a reason. Use NOT_APPLICABLE: only when a field genuinely does not apply and explain why. These are valid structured states, not missing fields. "
         "For mechanism_engineer, each assessment contains ONLY gap_id, method_reference, mechanism, assumptions, target_domain_constraints, predicted_effect, confidence. "
         "For first_principles_engineer, each assessment contains ONLY gap_id, method_reference, variables, governing_equations, derivation_steps, dimensional_consistency, boundary_conditions, confidence. "
@@ -241,6 +241,23 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         validated_payload, validation_errors = validate_agent_message(parsed, role=role) if isinstance(parsed, dict) else (
             None, [{"field": "root", "error": "Expected one complete JSON object"}]
         )
+        if validated_payload is not None and expected_candidate_pairs is not None:
+            expected_pairs = {tuple(pair) for pair in expected_candidate_pairs}
+            returned_pairs = {
+                (item.get("gap_id"), item.get("method_reference"))
+                for item in validated_payload.get("transfer_assessments", [])
+                if isinstance(item, dict)
+            }
+            missing_pairs = sorted(expected_pairs - returned_pairs)
+            unexpected_pairs = sorted(returned_pairs - expected_pairs)
+            task_errors = [
+                {"field": "transfer_assessments", "error": f"required candidate {gap_id}->{method_ref} is missing; return its complete role-scoped object"}
+                for gap_id, method_ref in missing_pairs
+            ] + [
+                {"field": "transfer_assessments", "error": f"unexpected candidate {gap_id}->{method_ref}; only assess supplied candidate pairs"}
+                for gap_id, method_ref in unexpected_pairs
+            ]
+            validation_errors = list(validation_errors or []) + task_errors
         if validated_payload is not None:
             for item in validated_payload.get("transfer_assessments", []):
                 key = (item.get("gap_id"), item.get("method_reference"))
@@ -286,6 +303,7 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         "tool_call_rejections": len(tool_calls[:2]) - len([item for item in normalized_tools if item is not None]),
         "code_patch": str(parsed.get("code_patch", ""))[:40000],
         "transfer_assessments": list(preserved_assessments.values())[:5] if preserved_assessments else [item for item in parsed.get("transfer_assessments", []) if isinstance(item, dict)][:5],
+        "assessment_missing_pairs": [list(pair) for pair in sorted(({tuple(pair) for pair in expected_candidate_pairs} - set(preserved_assessments)) if expected_candidate_pairs is not None else set())],
         "protocol_valid": True,
         "repair_succeeded": attempts > 1,
         "contract_errors": validation_errors or [],
