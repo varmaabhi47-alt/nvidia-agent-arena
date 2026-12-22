@@ -7,12 +7,25 @@ LIMITATION_PREFIXES = ("INSUFFICIENT_EVIDENCE:", "NOT_APPLICABLE:")
 def _limitation(value):
     return isinstance(value, str) and value.startswith(LIMITATION_PREFIXES) and len(value) >= 20
 
+def _unqualified_placeholder(value):
+    if not isinstance(value, str) or _limitation(value.strip()):
+        return False
+    normalized = " ".join(value.lower().replace("_", " ").split())
+    return any(term in normalized for term in (
+        "validated by abstract", "validated by the abstract", "not performed",
+        "not defined", "not verified", "not checked", "not tested",
+        "validation unavailable", "unknown from abstract",
+    ))
+
 def _valid_text(value, minimum=8):
-    return isinstance(value, str) and (len(value.strip()) >= minimum or _limitation(value.strip()))
+    return isinstance(value, str) and not _unqualified_placeholder(value) and (
+        len(value.strip()) >= minimum or _limitation(value.strip())
+    )
 
 def _valid_list(values):
     return isinstance(values, list) and bool(values) and all(
-        (isinstance(item, str) and (len(item.strip()) >= 3 or _limitation(item.strip())))
+        (isinstance(item, str) and not _unqualified_placeholder(item.strip()) and
+         (len(item.strip()) >= 3 or _limitation(item.strip())))
         for item in values
     )
 
@@ -164,6 +177,10 @@ def validate_agent_message(value, role=None):
             confidence = raw_item.get("confidence", "unknown")
             if confidence not in ("low", "medium", "high", "unknown"):
                 errors.append({"field": f"transfer_assessments.{index}.confidence", "error": "confidence must be low, medium, high, or unknown"})
+                confidence = "unknown"
+            elif confidence == "high":
+                # Abstract-only candidate packets do not establish a validated transfer.
+                errors.append({"field": f"transfer_assessments.{index}.confidence", "error": "high confidence requires independent empirical validation; downgraded to unknown"})
                 confidence = "unknown"
             partial = {"gap_id": gap_id, "method_reference": method_reference, "confidence": confidence}
             for name, field_info in schema.model_fields.items():
