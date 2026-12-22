@@ -605,22 +605,10 @@ def test_ranked_abstract_passage_retrieval():
 
 def test_strict_agent_contract_and_transfer_batch():
     valid = {
-        "message": "Assess the transfer mechanism.",
-        "to": [],
-        "tool_calls": [],
-        "tasks": [],
-        "code_patch": "",
+        "message": "Assess the transfer mechanism.", "to": [], "tool_calls": [],
+        "tasks": [], "code_patch": "",
         "transfer_assessments": [{
             "gap_id": "G1", "method_reference": "R2",
-            "mechanism": "Independent sensor observations reduce estimator variance.",
-            "assumptions": ["Measurement errors are not perfectly correlated."],
-            "variables": ["x_i: sensor measurement", "sigma: measurement noise scale"],
-            "governing_equations": ["Var(mean(x_i)) = sigma^2/n"],
-            "derivation_steps": ["Assume independent measurements with equal finite variance.", "Variance of the sample mean is sigma^2/n."],
-            "dimensional_consistency": "Both sides have squared units of the measured quantity.",
-            "boundary_conditions": ["Independent errors", "Equal finite variance"],
-            "target_domain_constraints": ["Clinical measurements have distinct noise profiles."],
-            "predicted_effect": "Lower variance than the single-sensor baseline.",
             "falsification_test": "Compare fused and baseline estimates on a held-out cohort.",
             "failure_criteria": "No improvement over the preregistered baseline.",
             "prior_art_status": "No lexical match in retrieved corpus; not exhaustive.",
