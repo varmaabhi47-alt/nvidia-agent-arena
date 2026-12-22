@@ -871,7 +871,7 @@ def test_candidate_packet_gate_rejects_weak_or_unroutable_candidates():
         "reference": "R1",
         "title": "Protein folding in cellular environments",
         "abstract": (
-            "Protein folding depends on gene regulation and cellular conditions. "
+            "Protein folding depends on gene regulation and cell conditions. "
             "Current protein folding models use experimental observations to infer "
             "molecular structures and conformational states."
         ),
@@ -879,9 +879,9 @@ def test_candidate_packet_gate_rejects_weak_or_unroutable_candidates():
     }
     method = {
         "reference": "R2",
-        "title": "Diffusion neural networks for protein folding under sparse observations",
+        "title": "Diffusion neural network algorithm for protein folding under sparse observations",
         "abstract": (
-            "We introduce diffusion models and neural networks that infer protein "
+            "We introduce diffusion models and neural network algorithms that infer protein "
             "folding states from sparse observations, with uncertainty estimates "
             "and iterative denoising."
         ),
