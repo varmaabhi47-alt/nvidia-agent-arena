@@ -929,6 +929,17 @@ def test_candidate_packet_gate_rejects_weak_or_unroutable_candidates():
     )
     assert missing_source["status"] == "blocked_no_valid_candidate_packets"
 
+    # Raw lexical leads rejected by the packet gate must not create assessor
+    # obligations or trigger retries against an empty candidate list.
+    audit = audit_transfer_assessments({
+        "research": {
+            "cross_field_candidates": [candidate],
+            "candidate_packets": [],
+        },
+        "conversation": [],
+    })
+    assert audit["passed"] is True and audit["candidate_count"] == 0
+
     # The extractor ignores discourse-only transitions but retains explicit limits.
     extracted = extract_research_gaps([
         {"title": "A study", "abstract": weak_gap["statement"]},
@@ -993,6 +1004,8 @@ def run_tests():
     assert "deterministic_evidence_preserving" in engine_source and "MANDATORY TARGETED RECOVERY" in engine_source
     assert "MANDATORY FIRST-PASS CANDIDATE ASSESSMENT" in engine_source
     assert "prioritize_transfer_assessors" in engine_source
+    assert "skipped_agents_missing_candidate_packet" in engine_source
+    assert 'report.get("research", {}).get("candidate_packets", [])' in engine_source
     agent_source = open("arena/agents.py", encoding="utf-8").read()
     assert "no external schema dependency exists" in agent_source
     assert inspect.signature(execute).parameters["max_calls"].default == 16
