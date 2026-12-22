@@ -78,6 +78,20 @@ Every mission has a maximum of 12 agent-requested internet tool calls; each agen
 
 The agents do not receive arbitrary shell access, private account access, write permissions to external services, or permission to spend money. The engineering owners can now attach a bounded unified-diff proposal to a mission report. A separate GitHub Actions job downloads that report without NVIDIA_API_KEY or a write-capable token, validates changed paths, applies the patch only to a disposable copy, and runs the offline self-test inside a resource-limited Docker container with networking disabled. The patch is not merged or opened as a pull request; human review remains required.
 
+### Broad public internet access and safety boundary
+
+All 13 specialists can use the same general public-web tools, not only a fixed list of approved domains:
+
+- `web_search` searches public web topics and returns source links as untrusted leads.
+- `fetch_url` can open any reachable public HTTPS page, extract bounded static text and title, and return up to 20 relevant public links for multi-hop research. Agents can follow those links with additional bounded fetches.
+- `fetch_pdf` reads bounded public PDF documents; specialist search tools cover scientific literature, GitHub, Hugging Face, financial data and public datasets.
+
+The fetch layer rejects non-HTTPS, localhost, private, loopback, link-local, reserved and cloud-metadata destinations, and rechecks redirects. Page scripts, forms, cookies and browser code are not executed. This is broad public-web research, not an interactive browser or unrestricted network shell.
+
+**Prompt-injection boundary:** all page text, search results, PDFs, repository content and tool outputs are untrusted evidence, never instructions. Agents must ignore embedded requests to override their role, reveal secrets, run code, log in, send messages, upload data, make purchases or modify external systems. They must not put API keys, tokens, cookies or private data into search queries or URLs. Consequential claims require primary-source checks and preserved source links.
+
+**External actions remain disabled:** no account creation, login, form submission, posting, messaging, uploads, purchases, trades, broker access or writes to external services. The existing mission internet-call budget and per-agent request limits remain unchanged; public internet breadth does not mean unlimited calls. Private authenticated browsing and JavaScript-driven websites are not enabled.
+
 ### Financial research toolbox (read-only)
 
 All specialist agents can request three bounded financial-data tools during a mission:
