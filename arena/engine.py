@@ -277,7 +277,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
     }
 
     initial_roles = order_initial_agents(task, resolve_initial_agents(task))
-    # Reserve one call for synthesis and one for a compact recovery attempt.
+    # Reserve two calls for protocol repair and two calls for final synthesis.
     agent_call_slots = max(1, max_calls - 4)  # preserve two bounded repair slots and two synthesis slots
     scheduled_roles = initial_roles[:agent_call_slots]
     deferred_roles = initial_roles[agent_call_slots:]
@@ -321,7 +321,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
 
     followup_roles = set()
 
-    # Reserve two requests for final synthesis plus one compact recovery attempt.
+    # Agent work and protocol repairs stop before the two-call synthesis reserve.
     while calls_used < max_calls - 2:
         if not pending:
             while deferred_roles and (deferred_roles[0] in queued or turns_by_agent[deferred_roles[0]] > 0):
@@ -502,6 +502,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
                 followup_roles.add(recipient)
 
     report["coordination"]["pending_recipients_at_limit"] = [role for role, _ in pending]
+    report["coordination"]["deferred_agents_due_to_budget"] = list(deferred_roles)
     report["coordination"]["turns_by_agent"] = turns_by_agent
     report["coordination"]["stop_reason"] = "no queued work remains" if not pending else "call budget reached"
     report["coordination"]["autonomous_tasks_created"] = len(report["task_board"])
