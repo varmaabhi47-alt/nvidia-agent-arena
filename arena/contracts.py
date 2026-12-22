@@ -140,7 +140,7 @@ def agent_message_model_for_role(role):
         tool_calls=(list[dict], ...),
         tasks=(list[dict], ...),
         code_patch=(str, ...),
-        transfer_assessments=(list[assessment_type], Field(..., min_length=1, max_length=5) if role in ROLE_ASSESSMENT_MODELS else (list[assessment_type], Field(default_factory=list, max_length=5))),
+        transfer_assessments=((list[assessment_type], Field(..., min_length=1, max_length=5)) if role in ROLE_ASSESSMENT_MODELS else (list[assessment_type], Field(default_factory=list, max_length=5))),
     )
 
 def validate_agent_message(value, role=None):
