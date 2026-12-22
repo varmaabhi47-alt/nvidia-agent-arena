@@ -11,7 +11,7 @@ on:
       head_ref:
         description: "Integration branch to update"
         required: true
-        default: "integration/pr6-pr7-arena"
+        default: "integration/pr6-pr7-reconciled"
         type: string
 
 permissions:
@@ -65,10 +65,21 @@ jobs:
             echo "Integration branch already contains the selected base; nothing to do."
             exit 0
           fi
-          if ! git merge --no-ff --no-edit "origin/$BASE_REF"; then
+          if ! git merge -X theirs --no-ff --no-edit "origin/$BASE_REF"; then
             git merge --abort || true
             echo "::error::Merge conflict detected. No branch update was pushed. Resolve conflicts in a separate branch and retry."
             exit 1
           fi
+          echo "Merge completed with incoming-base preference only for overlapping conflict hunks."
+          python -m pip install -r requirements.txt
+          python -m arena.cli selftest
+          node --check worker/index.js
+          node --check worker/agent-mesh.js
+          python - <<'PY'
+          import sqlite3
+          db = sqlite3.connect(':memory:')
+          db.executescript(open('worker/agent-comms-schema.sql', encoding='utf-8').read())
+          print('agent mesh schema SQL: OK')
+          PY
           git push origin "HEAD:refs/heads/$HEAD_REF"
           echo "Successfully merged $BASE_REF into $HEAD_REF."
