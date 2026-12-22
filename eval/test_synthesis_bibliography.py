@@ -75,6 +75,28 @@ class ResearchGapExtractionTests(unittest.TestCase):
         self.assertTrue(gaps)
         self.assertIn("single cell configuration", gaps[0]["statement"].lower())
 
+    def test_deduplicated_followup_papers_keep_correct_reference_mapping(self):
+        from arena.research import deduplicate_papers
+        primary = [
+            {"title": "Primary paper", "doi": "10.1234/primary", "reference": "R1"},
+            {"title": "Shared follow-up paper", "doi": "10.1234/shared", "reference": "R2"},
+        ]
+        followups = [
+            {"title": "Shared follow-up paper", "doi": "10.1234/shared",
+             "research_role": "gap_followup_candidate"},
+            {"title": "Distinct method paper", "doi": "10.1234/method",
+             "research_role": "gap_followup_candidate"},
+        ]
+        merged = deduplicate_papers(primary + followups)
+        for index, paper in enumerate(merged, 1):
+            paper["reference"] = f"R{index}"
+        surviving_followups = [
+            paper for paper in merged
+            if paper.get("research_role") == "gap_followup_candidate"
+        ]
+        self.assertEqual([p["title"] for p in surviving_followups], ["Distinct method paper"])
+        self.assertEqual(surviving_followups[0]["reference"], "R3")
+
     def test_quality_gate_fails_when_sources_exist_but_discovery_is_empty(self):
         from arena.evaluation import evaluate_report
         report = {"research": {"papers": [{"title": "Relevant paper", "url": "https://doi.org/10.1234/test", "abstract": "Battery acoustic emission monitoring and failure detection.", "search_relevance_score": 0.8, "search_relevance_terms": ["battery", "acoustic", "monitoring"]}], "research_gaps": [], "cross_field_candidates": []}, "conversation": [], "task_board": [], "internet_tools": {}, "limits": {}, "final_summary": {"status": "ok", "text": ""}}
