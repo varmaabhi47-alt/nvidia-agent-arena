@@ -18,7 +18,7 @@ def audit_metric_claims(report):
     final = report.get("final_summary", {})
     content = str(final.get("text", "")) if isinstance(final, dict) else ""
     flagged = []
-    for sentence in re.split(r"(?<=[.!?])\\s+|\\n+", content):
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", content):
         stripped = sentence.strip()
         # Source quotations and requirement/acceptance text describe evidence or
         # targets; they are not claims that a measured result was achieved.
