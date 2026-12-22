@@ -324,9 +324,13 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
     # Reserve two requests for final synthesis plus one compact recovery attempt.
     while calls_used < max_calls - 2:
         if not pending:
+            while deferred_roles and (deferred_roles[0] in queued or turns_by_agent[deferred_roles[0]] > 0):
+                deferred_roles.pop(0)
             if not deferred_roles:
                 break
-            pending.append((deferred_roles.pop(0), None))
+            next_role = deferred_roles.pop(0)
+            pending.append((next_role, None))
+            queued.add(next_role)
         role, task_id = pending.popleft()
         queued.discard(role)
         if role in FINAL_ONLY_ROLES or turns_by_agent[role] >= 2 or (turns_by_agent[role] >= 1 and role not in followup_roles):
