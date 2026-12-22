@@ -5,7 +5,7 @@ from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, _extract_jso
 from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution
 from .research import (canonical_paper_key, deduplicate_papers, format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, build_research_query)
 from .evidence import audit_citation_evidence, append_verbatim_source_excerpts, build_shared_evidence_context
-from .contracts import validate_agent_message
+from .contracts import validate_agent_message, merge_assessment_contributions
 from .research import fetch_open_access_full_text, expand_openalex_citation_graph, normalize_open_access_url
 from .evaluation import audit_metric_claims, audit_transfer_assessments, audit_synthesis_claims, evaluate_report
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https, _normalize_search_query, _normalize_public_url
@@ -535,36 +535,27 @@ def test_transfer_prior_art_screen():
 
 def test_mechanism_transfer_assessment_gate():
     candidate = {"gap_id": "G1", "source_reference": "R1", "method_reference": "R2"}
-    report = {"research": {"cross_field_candidates": [candidate]}, "conversation": []}
-    audit = audit_transfer_assessments(report)
-    assert not audit["passed"] and audit["missing_or_incomplete"][0]["missing_fields"] == ["structured_assessment_missing"]
-    assessment = {
-        "gap_id": "G1", "method_reference": "R2",
-        "mechanism": "Sensor fusion weights independent noisy measurements to reduce variance.",
-        "assumptions": ["Errors are not perfectly correlated."],
-        "variables": ["x_i: sensor measurement", "sigma: measurement noise scale"],
-        "governing_equations": ["Var(mean(x_i)) = sigma^2/n"],
-        "derivation_steps": ["Assume independent measurements with equal finite variance.", "Variance of the sample mean is sigma^2/n."],
-        "dimensional_consistency": "Both sides have squared units of the measured quantity.",
-        "boundary_conditions": ["Independent errors", "Equal finite variance"],
-        "target_domain_constraints": ["Clinical measurements have different noise distributions."],
-        "predicted_effect": "Lower variance in the target estimate.",
-        "falsification_test": "Compare fused and baseline estimates on a held-out cohort.",
-        "failure_criteria": "No improvement or worse calibration than baseline.",
-        "prior_art_status": "possible_prior_art_found_in_retrieved_corpus",
-        "evidence_refs": ["R1", "R2"], "confidence": "low",
-    }
-    report["conversation"] = [{"from": "mechanism_engineer", "transfer_assessments": [assessment]}]
-    audit = audit_transfer_assessments(report)
-    assert audit["passed"] and audit["assessed_count"] == 1
-    assessment["failure_criteria"] = ""
-    audit = audit_transfer_assessments(report)
-    assert not audit["passed"] and "failure_criteria" in audit["missing_or_incomplete"][0]["missing_fields"]
-    assessment["failure_criteria"] = "No improvement over baseline."
-    assessment["evidence_refs"] = ["R1"]
+    parts = [
+        {"from": "mechanism_engineer", "transfer_assessments": [{"gap_id":"G1","method_reference":"R2","mechanism":"Sensor fusion weights independent noisy measurements to reduce variance.","assumptions":["Independent errors."],"target_domain_constraints":["Bounded worker concurrency."],"predicted_effect":"Lower variance in the target estimate.","confidence":"low"}]},
+        {"from": "first_principles_engineer", "transfer_assessments": [{"gap_id":"G1","method_reference":"R2","variables":["x_i: measurement"],"governing_equations":["Var(mean(x_i)) = sigma^2/n"],"derivation_steps":["Assume independent measurements.","Variance of the mean is sigma^2/n."],"dimensional_consistency":"Both sides have squared units of the measured quantity.","boundary_conditions":["Independent errors."],"confidence":"low"}]},
+        {"from": "verification_engineer", "transfer_assessments": [{"gap_id":"G1","method_reference":"R2","falsification_test":"Compare fused and baseline estimates on a held-out cohort.","failure_criteria":"No improvement over baseline.","prior_art_status":"Retrieved-corpus screen only; not exhaustive.","evidence_refs":["R1","R2"],"confidence":"low"}]}
+    ]
+    report = {"research": {"cross_field_candidates": [candidate]}, "conversation": parts}
+    assert merge_assessment_contributions(parts)[0]["complete"]
+    assert audit_transfer_assessments(report)["passed"]
+    parts[2]["transfer_assessments"][0]["evidence_refs"] = ["R1"]
     audit = audit_transfer_assessments(report)
     assert not audit["passed"] and "evidence_refs_must_include_source_and_method" in audit["missing_or_incomplete"][0]["missing_fields"]
 
+
+def test_role_scoped_contracts_reject_wrong_schema():
+    base = {"message":"Evidence is insufficient.","to":[],"tool_calls":[],"tasks":[],"code_patch":"","transfer_assessments":[]}
+    item = {"gap_id":"G1","method_reference":"R2","mechanism":"A causal pathway with explicit intermediate state changes.","assumptions":["Stable arrival process."],"target_domain_constraints":["Bounded worker concurrency."],"predicted_effect":"Fewer duplicate task executions.","confidence":"unknown"}
+    payload = dict(base, transfer_assessments=[item])
+    normalized, errors = validate_agent_message(payload, role="mechanism_engineer")
+    assert errors is None and normalized["transfer_assessments"]
+    normalized, errors = validate_agent_message(payload, role="verification_engineer")
+    assert normalized is None and errors
 
 def test_quality_gate_requires_final_source_evidence():
     report = {
@@ -636,14 +627,14 @@ def test_strict_agent_contract_and_transfer_batch():
             "evidence_refs": ["R1", "R2"], "confidence": "low"
         }]
     }
-    normalized, errors = validate_agent_message(valid)
+    normalized, errors = validate_agent_message(valid, role="verification_engineer")
     assert errors is None and len(normalized["transfer_assessments"]) == 1
     invalid = dict(valid)
     invalid["transfer_assessments"] = [dict(valid["transfer_assessments"][0], evidence_refs=["R1"])]
-    normalized, errors = validate_agent_message(invalid)
+    normalized, errors = validate_agent_message(invalid, role="verification_engineer")
     assert normalized is None and errors and any("evidence_refs" in item["field"] for item in errors)
     too_many = dict(valid, transfer_assessments=valid["transfer_assessments"] * 6)
-    normalized, errors = validate_agent_message(too_many)
+    normalized, errors = validate_agent_message(too_many, role="verification_engineer")
     assert normalized is None and errors
 
 
@@ -738,6 +729,7 @@ def run_tests():
     test_cross_field_transfer_triage()
     test_transfer_prior_art_screen()
     test_mechanism_transfer_assessment_gate()
+    test_role_scoped_contracts_reject_wrong_schema()
     test_strict_agent_contract_and_transfer_batch()
     test_final_summary_gets_only_verbatim_source_excerpt()
     test_bounded_same_agent_contract_repair()
