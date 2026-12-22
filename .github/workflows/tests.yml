@@ -64,13 +64,15 @@ jobs:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           NVIDIA_BASE_URL: https://integrate.api.nvidia.com/v1
           GITHUB_TOKEN: ${{ github.token }}
-        run: >-
-          python -m arena.cli run
-          "${{ inputs.task }}"
-          --auto-model
-          --max-calls "${{ inputs.max_calls }}"
-          --max-tokens "${{ inputs.max_tokens }}"
-          --client-backend "${{ inputs.client_backend }}"
+          ARENA_TASK: ${{ inputs.task }}
+          ARENA_MAX_CALLS: ${{ inputs.max_calls }}
+          ARENA_MAX_TOKENS: ${{ inputs.max_tokens }}
+          ARENA_CLIENT_BACKEND: ${{ inputs.client_backend }}
+        run: |
+          python -m arena.cli run "$ARENA_TASK" --auto-model \
+            --max-calls "$ARENA_MAX_CALLS" \
+            --max-tokens "$ARENA_MAX_TOKENS" \
+            --client-backend "$ARENA_CLIENT_BACKEND"
       - name: Upload full conversation transcript
         if: always()
         uses: actions/upload-artifact@v4
