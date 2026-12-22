@@ -248,6 +248,11 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
                 break
         if not raw:
             validation_errors = [{"field": "root", "error": "Empty completion; return the required JSON object"}]
+    if validated_payload is not None:
+        for item in validated_payload.get("transfer_assessments", []):
+            key = (item.get("gap_id"), item.get("method_reference"))
+            if all(key):
+                preserved_assessments[key] = item
     attempts = len(attempt_metrics)
     final_response["transport_attempts"] = attempts
     final_response["attempt_metrics"] = attempt_metrics
