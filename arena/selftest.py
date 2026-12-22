@@ -105,7 +105,8 @@ def test_verbatim_citation_evidence_audit():
     assert audit["passed"] and audit["valid_excerpts"] == 1
     report["conversation"][0]["text"] = 'The method improves retrieval [R1].'
     audit = audit_citation_evidence(report)
-    assert not audit["passed"] and audit["missing_excerpts"]
+    assert audit["passed"] and audit["valid_excerpts"] == 1
+    assert audit["evidence_registry"][0]["excerpt_recovered_deterministically"]
     report["conversation"][0]["text"] = 'Evidence [R1]: "A completely fabricated sentence about the method."'
     audit = audit_citation_evidence(report)
     assert not audit["passed"] and audit["invalid_excerpts"]
