@@ -10,7 +10,7 @@ from .research import (build_research_query, search_papers, fetch_open_access_fu
 from .internet import execute_tool_call, TOOL_CATALOG
 from .evaluation import evaluate_report, enforce_evidence_first_summary
 from .evidence import append_verbatim_source_excerpts, build_shared_evidence_context
-from .contracts import merge_assessment_contributions
+from .contracts import merge_assessment_contributions, ROLE_ASSESSMENT_MODELS, ROLE_FIELDS
 
 
 ACTIVE_ROLES = tuple(role for role in ROLES if role != "integration_synthesizer")
@@ -590,47 +590,32 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
             "validation_errors": result.get("contract_errors", []),
         })
 
-        # One targeted same-specialist retry is reserved when transfer candidates were
-        # identified but the mechanism engineer omitted one or more structured assessments.
-        if role == "mechanism_engineer" and turns_by_agent[role] < 2 and role not in queued:
-            candidates = report["research"].get("cross_field_candidates", [])
-            completed = {
-                (item.get("gap_id"), item.get("method_reference"))
+        # Schedule candidate-specific recovery for every missing specialist or field.
+        # A candidate cannot pass until all three independent contributions exist.
+        if role in ROLE_ASSESSMENT_MODELS:
+            candidates = report.get("research", {}).get("cross_field_candidates", [])
+            completion_by_key = {
+                (item.get("gap_id"), item.get("method_reference")): item
                 for item in merge_assessment_contributions(report["conversation"])
-                if item.get("complete")
             }
-            missing_candidates = [
-                item for item in candidates
-                if (item.get("gap_id"), item.get("method_reference")) not in completed
-            ]
-            if missing_candidates:
-                report["coordination"]["transfer_assessment_recovery_candidates"] = [
-                    {"gap_id": item.get("gap_id"), "method_reference": item.get("method_reference")}
-                    for item in missing_candidates
-                ]
-                role_fields = {
-                    "mechanism_engineer": {"mechanism", "assumptions", "target_domain_constraints", "predicted_effect"},
-                    "first_principles_engineer": {"variables", "governing_equations", "derivation_steps", "dimensional_consistency", "boundary_conditions"},
-                    "verification_engineer": {"falsification_test", "failure_criteria", "prior_art_status", "evidence_refs"},
-                }
-                completion_by_key = {
-                    (item.get("gap_id"), item.get("method_reference")): item
-                    for item in merge_assessment_contributions(report["conversation"])
-                }
-                for candidate in missing_candidates[:3]:
-                    key = (candidate.get("gap_id"), candidate.get("method_reference"))
-                    missing_fields = set(completion_by_key.get(key, {}).get("missing_fields", []))
-                    assessor = next((
-                        name for name, fields in role_fields.items()
-                        if missing_fields.intersection(fields)
-                        and turns_by_agent[name] < 2 and name not in queued
-                    ), None)
-                    if assessor is None:
+            for candidate in candidates[:3]:
+                key = (candidate.get("gap_id"), candidate.get("method_reference"))
+                completion = completion_by_key.get(key, {})
+                missing_fields = set(completion.get("missing_fields", []))
+                missing_roles = set(completion.get("missing_roles", ROLE_ASSESSMENT_MODELS))
+                for assessor, owned_fields in ROLE_FIELDS.items():
+                    needs_recovery = assessor in missing_roles or bool(missing_fields.intersection(owned_fields))
+                    if not needs_recovery or turns_by_agent[assessor] >= 2 or assessor in queued:
                         continue
-                    recovery_task = "transfer-assessment-recovery:" + str(candidate.get("gap_id")) + ":" + str(candidate.get("method_reference"))
+                    recovery_task = "transfer-assessment-recovery:" + str(key[0]) + ":" + str(key[1])
                     pending.appendleft((assessor, recovery_task))
                     queued.add(assessor)
                     followup_roles.add(assessor)
+                    report["coordination"].setdefault("field_recovery_queue", []).append({
+                        "gap_id": key[0], "method_reference": key[1],
+                        "assessor": assessor,
+                        "missing_fields": sorted(missing_fields.intersection(owned_fields)),
+                    })
 
         # One bounded, separately budget-counted retry for malformed structured output.
         if status == "error" and result.get("protocol_valid") is False and turns_by_agent[role] < 2 and role not in queued:
