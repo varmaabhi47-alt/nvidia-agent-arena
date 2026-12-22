@@ -181,13 +181,13 @@ def build_deterministic_synthesis(task, conversation, error):
 
 
 
-def append_verbatim_evidence(text, papers, force_refs=None, max_refs=3):
+def append_verbatim_evidence(text, papers, force_refs=None, max_refs=20):
     """Attach exact abstract excerpts for cited references; never paraphrase source text."""
     content = str(text or "").rstrip()
     refs = set(force_refs or [])
     refs.update("R" + value for value in re.findall(r"\[(R\d+)(?:-P\d+)?\]", content))
     if not refs:
-        refs = {"R" + str(index) for index in range(1, min(len(papers), max_refs) + 1)}
+        return content
     existing = set(re.findall(r"Evidence\s+\[(R\d+)\]", content, re.I))
     lines = []
     for ref in sorted(refs, key=lambda value: int(value[1:]) if value[1:].isdigit() else 999)[:max_refs]:
@@ -561,7 +561,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
                     "synthesis_warning": str(first_error)[:500],
                 }
     if final.get("status") == "ok":
-        final["text"] = append_verbatim_evidence(final.get("text", ""), merged_papers)
+        final["text"] = append_verbatim_evidence(final.get("text", ""), merged_papers, force_refs=["R1", "R2", "R3"])
     report["final_summary"] = final
     report["inference_metrics"] = inference_metrics
     # Populate authoritative call counters before quality diagnostics consume them.
