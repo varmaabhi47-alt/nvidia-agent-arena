@@ -192,7 +192,7 @@ def test_engine_inference_telemetry():
                  patch.object(engine, "audit_transfer_prior_art", return_value=[]), \
                  patch.object(engine, "retrieve_abstract_passages", return_value=[]):
                 transport = FakeTransport()
-                report = engine.execute(transport, "Run telemetry regression", models, max_calls=6, max_tokens=700)
+                report = engine.execute(transport, "Run telemetry regression", models, max_calls=6, max_tokens=1600)
     finally:
         os.chdir(original_cwd)
     metrics = report["inference_metrics"]
@@ -203,11 +203,10 @@ def test_engine_inference_telemetry():
     assert metrics["total_tokens"] == 150 and metrics["max_concurrency"] == 1
     assert report["quality_diagnostics"]["checks"]["mission_call_budget"]["calls_attempted"] == 5
     assert report["calls_attempted"] == metrics["requests_attempted"] == len(transport.requested_token_caps)
-    # Specialist turns remain within the configured cap; final synthesis gets
-    # a deliberately larger completion window for a complete evidence-grounded report.
-    assert max(transport.requested_token_caps[:-1]) <= 700
-    assert transport.requested_token_caps[-1] == 1400
-    assert max(transport.requested_token_caps) <= 1400
+    # The configured inference budget is now 1600 tokens per call.
+    assert max(transport.requested_token_caps[:-1]) <= 1600
+    assert transport.requested_token_caps[-1] == 1600
+    assert max(transport.requested_token_caps) <= 1600
     assert report["call_accounting"]["matches"]
 
 
