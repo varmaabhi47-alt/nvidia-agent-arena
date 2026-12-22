@@ -131,32 +131,69 @@ def agent_message_model_for_role(role):
     )
 
 def validate_agent_message(value, role=None):
-    """Validate envelope and role schema; preserve valid per-candidate contributions."""
+    """Validate the envelope and salvage valid fields from each role-scoped contribution."""
     try:
         schema = ROLE_ASSESSMENT_MODELS.get(role)
         if not isinstance(value, dict):
             raise ValueError("expected a JSON object")
-        if value.get("transfer_assessments") and schema is None:
-            raise ValueError(f"{role or 'this role'} is not authorized to submit transfer assessments")
         envelope = dict(value)
         raw_assessments = envelope.pop("transfer_assessments", [])
         if not isinstance(raw_assessments, list) or len(raw_assessments) > 5:
             raise ValueError("transfer_assessments must be a list with at most five items")
+        if raw_assessments and schema is None:
+            raise ValueError(f"{role or 'this role'} is not authorized to submit transfer assessments")
         parsed = AgentMessage.model_validate({**envelope, "transfer_assessments": []})
         accepted, errors = [], []
-        for index, item in enumerate(raw_assessments or []):
-            try:
-                if schema is None:
-                    raise ValueError(f"{role or 'this role'} is not authorized to submit transfer assessments")
-                accepted.append(schema.model_validate(item).model_dump())
-            except (ValidationError, ValueError) as exc:
-                details = exc.errors() if isinstance(exc, ValidationError) else [{"loc": (), "msg": str(exc)}]
-                errors.extend({
-                    "field": "transfer_assessments.%d.%s" % (
-                        index, ".".join(str(part) for part in detail["loc"])
-                    ),
-                    "error": str(detail["msg"])[:180],
-                } for detail in details[:8])
+        for index, raw_item in enumerate(raw_assessments):
+            if not isinstance(raw_item, dict):
+                errors.append({"field": f"transfer_assessments.{index}", "error": "assessment must be an object"})
+                continue
+            unexpected = sorted(set(raw_item) - set(schema.model_fields))
+            for name in unexpected:
+                errors.append({"field": f"transfer_assessments.{index}.{name}", "error": "field is not allowed for this specialist"})
+            gap_id = raw_item.get("gap_id")
+            method_reference = raw_item.get("method_reference")
+            if not isinstance(gap_id, str) or not gap_id.strip() or len(gap_id) > 32:
+                errors.append({"field": f"transfer_assessments.{index}.gap_id", "error": "valid gap_id is required"})
+                continue
+            if not isinstance(method_reference, str) or not method_reference.strip() or len(method_reference) > 32:
+                errors.append({"field": f"transfer_assessments.{index}.method_reference", "error": "valid method_reference is required"})
+                continue
+            confidence = raw_item.get("confidence", "unknown")
+            if confidence not in ("low", "medium", "high", "unknown"):
+                errors.append({"field": f"transfer_assessments.{index}.confidence", "error": "confidence must be low, medium, high, or unknown"})
+                confidence = "unknown"
+            partial = {"gap_id": gap_id, "method_reference": method_reference, "confidence": confidence}
+            for name, field_info in schema.model_fields.items():
+                if name in {"gap_id", "method_reference", "confidence"}:
+                    continue
+                if name not in raw_item:
+                    errors.append({"field": f"transfer_assessments.{index}.{name}", "error": "required field is missing"})
+                    continue
+                field_value = raw_item[name]
+                is_list = name in {
+                    "assumptions", "target_domain_constraints", "variables",
+                    "governing_equations", "derivation_steps", "boundary_conditions", "evidence_refs"
+                }
+                valid = False
+                if is_list:
+                    valid = isinstance(field_value, list) and 1 <= len(field_value) <= 8 and all(
+                        isinstance(entry, str) and (len(entry.strip()) >= 3 or _limitation(entry.strip()))
+                        for entry in field_value
+                    )
+                    if name == "evidence_refs" and valid:
+                        valid = (
+                            (len(field_value) == 1 and _limitation(field_value[0])) or
+                            (len(field_value) >= 2 and len(set(field_value)) == len(field_value) and
+                             all(entry.startswith("R") and entry[1:].isdigit() for entry in field_value))
+                        )
+                else:
+                    valid = _valid_text(field_value, 8)
+                if not valid:
+                    errors.append({"field": f"transfer_assessments.{index}.{name}", "error": "field value is invalid; provide a substantive value or explicit limitation reason"})
+                    continue
+                partial[name] = field_value
+            accepted.append(partial)
         result = parsed.model_dump()
         result["transfer_assessments"] = accepted
         return result, errors or None
