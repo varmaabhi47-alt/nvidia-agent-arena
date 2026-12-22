@@ -443,7 +443,7 @@ def fetch_open_access_full_text(papers, max_papers=5, max_bytes=12000000, max_pa
                 "https://arxiv.org/pdf/" + paper_id + ".pdf",
             ])
         urls = list(dict.fromkeys(normalize_open_access_url(url) for url in raw_urls))
-        urls = [url for url in urls if url and re.search(r"(?i)(?:\\.pdf(?:$|[?#])|/files/[^/?#]+)", url)][:8]
+        urls = [url for url in urls if url and re.search(r"(?i)(?:\.pdf(?:$|[?#])|/files/[^/?#]+)", url)][:8]
         if not urls:
             results.append({"reference": ref, "status": "not_available", "attempted_urls": []})
             continue
