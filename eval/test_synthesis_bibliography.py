@@ -83,6 +83,23 @@ class ResearchGapExtractionTests(unittest.TestCase):
         self.assertFalse(gate["passed"])
         self.assertIn("no explicit research gaps", gate["reason"].lower())
 
+    def test_quality_gate_rejects_raw_candidates_without_validated_packets(self):
+        from arena.evaluation import evaluate_report
+        paper = {"title": "Relevant paper", "url": "https://doi.org/10.1234/test",
+                 "abstract": "Battery acoustic emission monitoring and failure detection.",
+                 "search_relevance_score": 0.8,
+                 "search_relevance_terms": ["battery", "acoustic", "monitoring"]}
+        report = {"research": {"papers": [paper], "research_gaps": [
+                    {"gap_id": "G1", "statement": "A limitation remains unclear across operating regimes."}],
+                   "cross_field_candidates": [{"gap_id": "G1", "method_reference": "R2"}],
+                   "candidate_packets": [], "candidate_packet_gate": {"status": "blocked_no_valid_candidate_packets"}},
+                  "conversation": [], "task_board": [], "internet_tools": {}, "limits": {},
+                  "final_summary": {"status": "ok", "text": ""}}
+        gate = evaluate_report(report)["checks"]["research_discovery_quality_gate"]
+        self.assertFalse(gate["passed"])
+        self.assertEqual(gate["raw_cross_field_candidate_count"], 1)
+        self.assertEqual(gate["validated_candidate_packet_count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
