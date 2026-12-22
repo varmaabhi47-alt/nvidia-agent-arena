@@ -16,7 +16,7 @@ USER_AGENT = "NVIDIA-Agent-Arena/0.1 (public research discovery)"
 STOP = {
     "about", "above", "after", "again", "also", "although", "among", "and", "any",
     "are", "around", "because", "been", "before", "being", "between", "both", "build",
-    "but", "can", "complete", "concrete", "could", "design", "did", "does", "doing",
+    "but", "can", "complete", "concrete", "could", "full", "first-principles", "design", "did", "does", "doing",
     "discover", "discovery", "field", "fields", "find", "first", "for", "from", "give",
     "help", "however", "identify", "ideas", "independent", "initial", "into", "make",
     "mechanism", "mechanisms", "mission", "need", "our", "paper", "papers", "perform",
