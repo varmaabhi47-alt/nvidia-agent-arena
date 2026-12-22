@@ -374,6 +374,14 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
     }
 
     initial_roles = order_initial_agents(task, resolve_initial_agents(task))
+    # When research has produced transfer candidates, the three accountable
+    # assessors must receive first-turn slots before general organization roles.
+    # Otherwise the budget can be spent on coordination while assessors are deferred.
+    if report.get("research", {}).get("cross_field_candidates"):
+        assessment_roles = ["mechanism_engineer", "first_principles_engineer", "verification_engineer"]
+        initial_roles = [role for role in assessment_roles if role in initial_roles] + [
+            role for role in initial_roles if role not in assessment_roles
+        ]
     # Initial specialist allocation excludes protected retry and synthesis reserves.
     agent_call_slots = budget_plan["specialist_initial_slots"]
     scheduled_roles = initial_roles[:agent_call_slots]
@@ -445,6 +453,53 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
             agent_output_tokens = min(1200, max(128, max_tokens))
             agent_task = task
             agent_research_context = research_context
+            # First turns receive the same concrete candidate packet as recovery turns.
+            # The runtime Pydantic schema is authoritative; agents must never block on
+            # locating a redundant schema in an unrelated external repository.
+            if role in ROLE_ASSESSMENT_MODELS and not (
+                isinstance(task_id, str) and task_id == "transfer-assessment-recovery:all"
+            ):
+                candidates = report.get("research", {}).get("cross_field_candidates", [])[:3]
+                gaps_by_id = {
+                    item.get("gap_id"): item for item in report.get("research", {}).get("research_gaps", [])
+                }
+                papers_by_ref = {
+                    paper.get("reference"): paper for paper in report.get("research", {}).get("papers", [])
+                }
+                refs = {
+                    ref for candidate in candidates
+                    for ref in (candidate.get("source_reference"), candidate.get("method_reference"))
+                    if ref
+                }
+                focused = {
+                    "candidate_transfers": candidates,
+                    "role_required_fields": sorted(ROLE_FIELDS.get(role, set())),
+                    "source_gaps": [
+                        gaps_by_id[key] for key in dict.fromkeys(item.get("gap_id") for item in candidates)
+                        if key in gaps_by_id
+                    ],
+                    "relevant_sources": [
+                        {key: paper.get(key) for key in ("reference", "title", "abstract", "full_text", "full_text_status", "url")}
+                        for ref in sorted(refs) if (paper := papers_by_ref.get(ref))
+                    ],
+                    "shared_verified_excerpts": [
+                        item for item in report.get("shared_evidence_registry", [])
+                        if item.get("reference") in refs
+                    ],
+                }
+                agent_task += (
+                    "\\n\\nMANDATORY FIRST-PASS CANDIDATE ASSESSMENT: Assess every listed candidate pair "
+                    "independently in this turn. The role-specific Pydantic output schema supplied by the "
+                    "runtime is the authoritative contract; the exact field names are also stated in your "
+                    "system instructions. Do NOT search for, fetch, or request another schema or external "
+                    "repository file. If a field cannot be established, use a justified "
+                    "INSUFFICIENT_EVIDENCE: reason rather than omitting it. Candidate packet: "
+                    + json.dumps(focused, ensure_ascii=False)[:6500]
+                )
+                agent_research_context = (
+                    "Use only the candidate packet and shared excerpts embedded in the mandatory assessment task. "
+                    "Do not retrieve a separate schema."
+                )
             if isinstance(task_id, str) and task_id == "transfer-assessment-recovery:all":
                 completion_by_key = {
                     (item.get("gap_id"), item.get("method_reference")): item
