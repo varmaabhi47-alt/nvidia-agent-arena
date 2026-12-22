@@ -19,8 +19,6 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.context.outputs.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -57,6 +55,11 @@ jobs:
               current
             ].join('\n');
             fs.writeFileSync('arena_task.txt', prompt, 'utf8');
+      - name: Checkout approved mission code ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.context.outputs.ref }}
+          clean: true
       - name: Run engineering organization
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
