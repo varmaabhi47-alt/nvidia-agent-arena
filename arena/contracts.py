@@ -140,6 +140,8 @@ def validate_agent_message(value, role=None):
             raise ValueError(f"{role or 'this role'} is not authorized to submit transfer assessments")
         envelope = dict(value)
         raw_assessments = envelope.pop("transfer_assessments", [])
+        if not isinstance(raw_assessments, list) or len(raw_assessments) > 5:
+            raise ValueError("transfer_assessments must be a list with at most five items")
         parsed = AgentMessage.model_validate({**envelope, "transfer_assessments": []})
         accepted, errors = [], []
         for index, item in enumerate(raw_assessments or []):
