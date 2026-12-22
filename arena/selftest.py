@@ -16,6 +16,51 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 
+def test_financial_research_tools_are_bounded_read_only():
+    from . import internet
+    payload = {
+        "chart": {"result": [{
+            "meta": {
+                "symbol": "AAPL", "instrumentType": "EQUITY", "exchangeName": "NMS",
+                "currency": "USD", "regularMarketPrice": 101.0, "previousClose": 100.0,
+                "regularMarketTime": 1766352000, "exchangeTimezoneName": "America/New_York"
+            },
+            "timestamp": [1766265600, 1766352000],
+            "indicators": {"quote": [{
+                "open": [99.0, 100.0], "high": [101.0, 102.0],
+                "low": [98.0, 99.0], "close": [100.0, 101.0], "volume": [1000, 1200]
+            }]}
+        }], "error": None}
+    }
+    news = {"articles": [
+        {"title": "Company reports results", "url": "https://example.org/news", "domain": "example.org",
+         "seendate": "20261222T070000Z", "language": "English", "sourceCountry": "US"},
+        {"title": "Unsafe link", "url": "http://example.org/no", "domain": "example.org"}
+    ]}
+    with patch.object(internet, "_get", side_effect=[
+        (json.dumps(payload).encode(), "https://query1.finance.yahoo.com/quote/AAPL"),
+        (json.dumps(payload).encode(), "https://query1.finance.yahoo.com/quote/AAPL"),
+        (json.dumps(news).encode(), "https://api.gdeltproject.org/api/v2/doc/doc")
+    ]):
+        quote = execute_tool_call({"name": "finance_quote", "arguments": {"symbol": "AAPL"}})
+        history = execute_tool_call({"name": "finance_price_history", "arguments": {"symbol": "AAPL", "range": "1mo", "interval": "1d"}})
+        headlines = execute_tool_call({"name": "search_financial_news", "arguments": {"query": "Apple earnings", "timespan": "7d"}})
+    assert quote["price"] == 101.0 and quote["change"] == 1.0
+    assert quote["currency"] == "USD" and quote["provider_timestamp_unix"] == 1766352000
+    assert len(history["observations"]) == 2 and history["observations"][1]["close"] == 101.0
+    assert len(headlines["articles"]) == 1 and headlines["articles"][0]["url"].startswith("https://")
+    assert {"finance_quote", "finance_price_history", "search_financial_news"} <= set(TOOL_CATALOG)
+    try:
+        execute_tool_call({"name": "finance_quote", "arguments": {"symbol": "../../private"}})
+        raise AssertionError("Invalid tickers must be rejected.")
+    except ValueError:
+        pass
+    try:
+        execute_tool_call({"name": "finance_price_history", "arguments": {"symbol": "AAPL", "range": "max"}})
+        raise AssertionError("Unbounded history ranges must be rejected.")
+    except ValueError:
+        pass
+
 def test_nvidia_client_single_budgeted_call():
     class FakeCompletions:
         def __init__(self):
@@ -745,6 +790,7 @@ def test_failed_specialist_recovery_is_targeted_and_budgeted():
     assert '"transport_attempts": attempts' in source
 
 def run_tests():
+    test_financial_research_tools_are_bounded_read_only()
     test_cross_source_paper_identity_deduplication()
     test_arxiv_search_relaxes_once_when_strict_query_is_empty()
     test_scholarly_search_uses_bounded_provider_fallbacks()
