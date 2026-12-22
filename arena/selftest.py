@@ -585,7 +585,7 @@ def test_provider_role_schemas_and_three_assessor_completion_gate():
     conversation = []
     for role, item in contributions:
         normalized, errors = validate_agent_message(dict(base, transfer_assessments=[item]), role=role)
-        assert errors is None and normalized["transfer_assessments"]
+        assert errors is None and normalized["transfer_assessments"], (role, errors, normalized)
         conversation.append({"from": role, "status": "ok", "transfer_assessments": normalized["transfer_assessments"]})
     merged = merge_assessment_contributions(conversation)
     assert len(merged) == 1 and merged[0]["complete"] and not merged[0]["missing_roles"]
