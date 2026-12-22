@@ -34,7 +34,10 @@ _TRANSFER_REQUIRED_FIELDS = (
 
 def audit_transfer_assessments(report):
     """Require all three independent roles; explicit evidence limits remain unvalidated."""
-    candidates = report.get("research", {}).get("cross_field_candidates", [])
+    research = report.get("research", {})
+    # If the deterministic packet gate ran, only packets that passed it create
+    # assessor obligations. Legacy reports without that field retain old behavior.
+    candidates = research.get("candidate_packets", research.get("cross_field_candidates", []))
     if not candidates:
         return {"passed": True, "candidate_count": 0, "assessed_count": 0,
                 "missing_or_incomplete": [], "insufficient_evidence": [],
