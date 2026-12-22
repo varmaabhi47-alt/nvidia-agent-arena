@@ -51,9 +51,9 @@ jobs:
         run: |
           python - <<'PY'
           import sqlite3
-          db = sqlite3.connect(\":memory:\")
-          db.executescript(open(\"worker/agent-comms-schema.sql\", encoding=\"utf-8\").read())
-          print(\"agent mesh schema SQL: OK\")
+          db = sqlite3.connect(':memory:')
+          db.executescript(open('worker/agent-comms-schema.sql', encoding='utf-8').read())
+          print('agent mesh schema SQL: OK')
           PY
 
   live-arena:
