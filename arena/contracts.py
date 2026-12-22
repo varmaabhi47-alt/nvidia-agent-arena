@@ -151,6 +151,8 @@ def validate_agent_message(value, role=None):
             unexpected = sorted(set(raw_item) - set(schema.model_fields))
             for name in unexpected:
                 errors.append({"field": f"transfer_assessments.{index}.{name}", "error": "field is not allowed for this specialist"})
+            if unexpected:
+                continue
             gap_id = raw_item.get("gap_id")
             method_reference = raw_item.get("method_reference")
             if not isinstance(gap_id, str) or not gap_id.strip() or len(gap_id) > 32:
