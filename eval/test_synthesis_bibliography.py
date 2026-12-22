@@ -37,5 +37,27 @@ class SynthesisAuditTests(unittest.TestCase):
         self.assertEqual(len(audit["flagged_claims"]), 1)
 
 
+class ResearchGapExtractionTests(unittest.TestCase):
+    def test_full_text_limitations_are_extracted_when_abstract_has_none(self):
+        from arena.research import extract_research_gaps
+        papers = [{"reference": "R7", "title": "Battery monitoring under variable operating conditions",
+                   "abstract": "We study acoustic emission and battery health monitoring.",
+                   "full_text": "The method is evaluated on one cell configuration. It has not been validated across chemistries or operating regimes.",
+                   "full_text_status": "fetched"}]
+        gaps = extract_research_gaps(papers)
+        self.assertTrue(gaps)
+        self.assertEqual(gaps[0]["source_reference"], "R7")
+        self.assertEqual(gaps[0]["evidence_level"], "open_access_full_text")
+        self.assertIn("not been validated", gaps[0]["statement"].lower())
+
+    def test_abstract_fallback_remains_available(self):
+        from arena.research import extract_research_gaps
+        papers = [{"reference": "R2", "title": "Acoustic battery monitoring",
+                   "abstract": "However, this method does not address thermal effects during long-term battery cycling and pack-level degradation."}]
+        gaps = extract_research_gaps(papers)
+        self.assertTrue(gaps)
+        self.assertEqual(gaps[0]["evidence_level"], "abstract_only")
+
+
 if __name__ == "__main__":
     unittest.main()
