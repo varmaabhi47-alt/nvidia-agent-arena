@@ -63,7 +63,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ steps.context.outputs.ref }}
-          clean: true
+          clean: false
       - run: python -m pip install -r requirements.txt
       - name: Run engineering organization
         env:
