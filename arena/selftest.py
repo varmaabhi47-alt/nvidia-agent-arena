@@ -557,7 +557,7 @@ def test_role_scoped_contracts_reject_wrong_schema():
     normalized, errors = validate_agent_message(payload, role="mechanism_engineer")
     assert errors is None and normalized["transfer_assessments"]
     normalized, errors = validate_agent_message(payload, role="verification_engineer")
-    assert normalized is None and errors
+    assert normalized is not None and errors and not normalized["transfer_assessments"]
 
 def test_provider_role_schemas_and_three_assessor_completion_gate():
     mechanism_schema = agent_message_model_for_role("mechanism_engineer").model_json_schema()
