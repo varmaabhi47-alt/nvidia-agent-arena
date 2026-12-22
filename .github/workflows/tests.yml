@@ -64,8 +64,9 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -r requirements.txt
       - name: Run offline checks
-        run: python -m arena.cli selftest
-        run: python -m unittest eval.test_synthesis_bibliography
+        run: |
+          python -m arena.cli selftest
+          python -m unittest eval.test_synthesis_bibliography
       - name: Run NVIDIA research team
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
