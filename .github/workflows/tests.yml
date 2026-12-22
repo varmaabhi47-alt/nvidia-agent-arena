@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, integration/pr6-pr7-arena]
   pull_request:
-    branches: [main]
+    branches: [main, feature/evidence-grounding-gates]
   workflow_dispatch:
     inputs:
       task:
