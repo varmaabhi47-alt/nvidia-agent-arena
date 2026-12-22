@@ -878,10 +878,11 @@ def test_public_internet_access_is_broad_read_only_and_prompt_injection_hardened
     assert result["untrusted_content"] is True
     assert result["execution"].startswith("static_text_extraction_only")
     assert result["links"] == [{"label": "Next page", "url": "https://example.org/next"}]
-    for blocked in ("http://example.org/page", "file:///etc/passwd", "javascript:alert(1)"):
+    assert internet._normalize_public_url("http://example.org/page") == "https://example.org/page"
+    for blocked in ("file:///etc/passwd", "javascript:alert(1)"):
         try:
             internet._normalize_public_url(blocked)
-            raise AssertionError("Non-public or non-HTTPS URLs must be rejected.")
+            raise AssertionError("Non-web URL schemes must be rejected.")
         except ValueError:
             pass
     from .agents import run_agent_turn
