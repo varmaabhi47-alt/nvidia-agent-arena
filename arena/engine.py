@@ -726,7 +726,9 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                     if not needs_recovery or turns_by_agent[assessor] >= 2 or assessor in queued:
                         continue
                     recovery_task = "transfer-assessment-recovery:all"
-                    pending.appendleft((assessor, recovery_task))
+                    # Finish the complete first-pass assessor roster before spending recovery calls.
+                    # Front-loading one assessor's retry can starve later assessors at the hard budget.
+                    pending.append((assessor, recovery_task))
                     queued.add(assessor)
                     followup_roles.add(assessor)
                     report["coordination"].setdefault("field_recovery_queue", []).append({
