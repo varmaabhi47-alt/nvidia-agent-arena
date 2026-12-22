@@ -303,15 +303,25 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
         if fetched:
             paper["full_text"] = fetched.get("text", "")
             paper["full_text_source_url"] = fetched.get("source_url", "")
-    research_result["full_text_fetch"] = [{key: value for key, value in item.items() if key != "text"} for item in primary_full_text + followup_full_text]
+    # Keep the first primary/follow-up retrieval and gap-driven candidate pass.
+    # The previous implementation repeated candidate discovery, prior-art searches,
+    # and full-text downloads below, doubling network work and risking stale R# links.
+    research_result["full_text_fetch"] = [
+        {key: value for key, value in item.items() if key != "text"}
+        for item in primary_full_text + followup_full_text
+    ]
     research_result["research_gaps"] = gaps
     research_result["followup_searches"] = followup.get("searches", [])
     research_result["followup_errors"] = followup.get("errors", [])
     gap_links = []
     for gap in gaps:
         ranked = rank_gap_method_candidates(gap, followup_papers, top_k=3)
-        candidates = [{"reference": f"R{len(primary_papers) + item['paper_index']}", "score": item["score"],
-                       "matched_terms": item["matched_terms"], "status": item["status"]} for item in ranked]
+        candidates = [{
+            "reference": f"R{len(primary_papers) + item['paper_index']}",
+            "score": item["score"],
+            "matched_terms": item["matched_terms"],
+            "status": item["status"],
+        } for item in ranked]
         gap_links.append({"gap_id": gap["gap_id"], "candidate_papers": candidates})
     research_result["gap_method_links"] = gap_links
     cross_field_candidates = discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k=3)
@@ -326,11 +336,18 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
     extra_text_map = {item.get("reference"): item for item in extra_full_text if item.get("status") == "fetched"}
     for paper in new_prior_art_papers:
         item = extra_text_map.get(paper.get("reference"))
-        paper["full_text_status"] = "fetched" if item else next((entry.get("status") for entry in extra_full_text if entry.get("reference") == paper.get("reference")), "not_attempted")
+        paper["full_text_status"] = "fetched" if item else next(
+            (entry.get("status") for entry in extra_full_text if entry.get("reference") == paper.get("reference")),
+            "not_attempted")
         if item:
             paper["full_text"] = item.get("text", "")
             paper["full_text_source_url"] = item.get("source_url", "")
     research_result["papers"] = merged_papers
+    research_result["targeted_prior_art_searches"] = targeted_prior_art.get("searches", [])
+    research_result["targeted_prior_art_errors"] = targeted_prior_art.get("errors", [])
+    research_result["full_text_fetch"].extend([
+        {key: value for key, value in item.items() if key != "text"} for item in extra_full_text
+    ])
     for index, paper in enumerate(merged_papers, 1):
         paper["reference"] = f"R{index}"
     full_text_results = fetch_open_access_full_text(merged_papers, max_papers=5)
