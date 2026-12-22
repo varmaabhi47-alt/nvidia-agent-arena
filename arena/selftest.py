@@ -746,6 +746,38 @@ def test_failed_specialist_recovery_is_targeted_and_budgeted():
     assert 'specialist_recovery_reserve' in source
     assert '"transport_attempts": attempts' in source
 
+def test_transfer_assessments_reject_unverified_placeholders_and_high_confidence():
+    payload = {
+        "message": "Assess candidate from available abstracts.",
+        "to": [], "tool_calls": [], "tasks": [], "code_patch": "",
+        "transfer_assessments": [{
+            "gap_id": "G1", "method_reference": "R2",
+            "variables": ["x: measured input", "y: measured output"],
+            "governing_equations": ["y = k*x; k has units y/x"],
+            "derivation_steps": ["Substitute measured x into the proposed relation."],
+            "dimensional_consistency": "validated_by_abstract",
+            "boundary_conditions": ["x is positive and measured in the target domain."],
+            "confidence": "high",
+        }],
+    }
+    normalized, errors = validate_agent_message(payload, role="first_principles_engineer")
+    assert normalized is not None and errors
+    assessment = normalized["transfer_assessments"][0]
+    assert assessment["confidence"] == "unknown"
+    assert "dimensional_consistency" not in assessment
+    assert any("independent empirical validation" in item["error"] for item in errors)
+    assert any("dimensional_consistency" in item["field"] for item in errors)
+
+    payload["transfer_assessments"][0]["dimensional_consistency"] = (
+        "INSUFFICIENT_EVIDENCE: source abstracts provide no units or derivation to check."
+    )
+    normalized, errors = validate_agent_message(payload, role="first_principles_engineer")
+    assert normalized is not None and errors
+    assessment = normalized["transfer_assessments"][0]
+    assert assessment["dimensional_consistency"].startswith("INSUFFICIENT_EVIDENCE:")
+    assert assessment["confidence"] == "unknown"
+
+
 def run_tests():
     test_cross_source_paper_identity_deduplication()
     test_arxiv_search_relaxes_once_when_strict_query_is_empty()
@@ -771,6 +803,7 @@ def run_tests():
     test_role_scoped_contracts_reject_wrong_schema()
     test_provider_role_schemas_and_three_assessor_completion_gate()
     test_strict_agent_contract_and_transfer_batch()
+    test_transfer_assessments_reject_unverified_placeholders_and_high_confidence()
     test_final_summary_gets_only_verbatim_source_excerpt()
     test_bounded_same_agent_contract_repair()
     test_shared_evidence_registry_and_url_query_recovery()
