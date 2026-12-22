@@ -69,7 +69,7 @@ def audit_citation_evidence(report):
                     ("abstract_only", str(paper.get("abstract") or "")),
                 ):
                     for sentence in re.split(r"(?<=[.!?])\s+", source_text.strip()):
-                        words = re.findall(r"\\b[\\w'-]+\\b", sentence)
+                        words = re.findall(r"\b[\w'-]+\b", sentence)
                         if 8 <= len(words) <= 120 and _normalize(sentence) in _normalize(source_text):
                             selected, level = sentence.strip(), candidate_level
                             break
