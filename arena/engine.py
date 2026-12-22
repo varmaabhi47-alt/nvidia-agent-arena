@@ -535,6 +535,22 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                 result["to"] = []
                 result["tasks"] = []
                 result["tool_calls"] = []
+        if status == "ok" and role in {"mechanism_engineer", "first_principles_engineer", "verification_engineer"}:
+            required_pairs = {
+                (item.get("gap_id"), item.get("method_reference"))
+                for item in report.get("research", {}).get("cross_field_candidates", [])
+            }
+            returned_pairs = {
+                (item.get("gap_id"), item.get("method_reference"))
+                for item in result.get("transfer_assessments", []) if isinstance(item, dict)
+            }
+            if required_pairs and not required_pairs.issubset(returned_pairs):
+                status = "error"
+                result["message"] = "Assigned candidate assessment incomplete: one or more candidate-specific role contributions were omitted."
+                result["quality_flags"] = ["assessment_task_not_completed"]
+                result["to"] = []
+                result["tasks"] = []
+                result["tool_calls"] = []
         sequence = len(report["conversation"]) + 1
         tool_requests = result.get("tool_calls", []) if status == "ok" else []
         tool_requests = tool_requests[:2] if isinstance(tool_requests, list) else []
@@ -601,6 +617,10 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
 
         # One bounded, separately budget-counted retry for malformed structured output.
         if status == "error" and result.get("protocol_valid") is False and turns_by_agent[role] < 2 and role not in queued:
+            pending.append((role, task_id))
+            queued.add(role)
+            followup_roles.add(role)
+        if status == "error" and "assessment_task_not_completed" in result.get("quality_flags", []) and turns_by_agent[role] < 2 and role not in queued:
             pending.append((role, task_id))
             queued.add(role)
             followup_roles.add(role)
