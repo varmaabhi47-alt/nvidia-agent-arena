@@ -318,7 +318,7 @@ def test_engine_repairs_malformed_agent_without_losing_successes():
     class FakeTransport:
         def __init__(self):
             self.calls = 0
-        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None):
+        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None, output_schema=None):
             self.calls += 1
             if self.calls == 1:
                 text = '{"message":"truncated"'
@@ -688,7 +688,7 @@ def test_bounded_same_agent_contract_repair():
     class FakeClient:
         def __init__(self):
             self.calls = []
-        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None):
+        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None, output_schema=None):
             self.calls.append({"system": system, "user": user})
             if len(self.calls) == 1:
                 return {"text": "not valid json", "prompt_tokens": 10, "completion_tokens": 5, "latency_seconds": 0.1}
