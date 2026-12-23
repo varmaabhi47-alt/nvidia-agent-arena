@@ -207,8 +207,8 @@ def search_papers(task, per_source=5):
         token for term in raw_terms for token in _tokens(term)
         if token not in _QUERY_STOP
     ))
-    if not query or len(terms) < 2:
-        return {"papers": [], "errors": ["No sufficiently specific technical terms were extracted."],
+    if not query or not terms:
+        return {"papers": [], "errors": ["No usable technical search terms were extracted."],
                 "query_terms": terms, "search_attempts": []}
 
     limit = min(max(int(per_source), 1), 5)
@@ -361,7 +361,7 @@ def search_papers(task, per_source=5):
         abstract_overlap = query_terms & abstract_terms
         # Require two independent topic terms, but do not demand an extra
         # abstract-only match when a title already establishes relevance.
-        minimum_overlap = max(2, min(3, int(len(query_terms) * 0.15 + 0.999)))
+        minimum_overlap = max(1, min(3, int(len(query_terms) * 0.15 + 0.999)))
         if len(overlap) < minimum_overlap or (
             not title_overlap and len(abstract_overlap) < minimum_overlap
         ):
