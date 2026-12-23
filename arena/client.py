@@ -8,7 +8,7 @@ class NvidiaClient:
         self.client = OpenAI(api_key=api_key, base_url=base_url, timeout=120, max_retries=0)
 
     def chat(self, model: str, system: str, user: str, max_tokens: int = 1800,
-             temperature: float = 0.25, reasoning_budget: int | None = None):
+             temperature: float = 0.25, reasoning_budget: int | None = None, output_schema=None):
         """Issue exactly one observable NVIDIA request; orchestration owns retries."""
         started = time.perf_counter()
         if reasoning_budget is None:
@@ -20,8 +20,14 @@ class NvidiaClient:
                       {"role": "user", "content": user}],
             max_tokens=max_tokens,
             temperature=temperature,
-            response_format=({"type": "json_object"}
-                             if "Return ONLY compact valid JSON" in system else None),
+            response_format=(
+                {"type": "json_schema", "json_schema": {
+                    "name": getattr(output_schema, "__name__", "agent_message"),
+                    "strict": True,
+                    "schema": output_schema.model_json_schema(),
+                }} if output_schema is not None else
+                ({"type": "json_object"} if "Return ONLY compact valid JSON" in system else None)
+            ),
             extra_body={"reasoning_budget": reasoning_budget},
         )
         choice = response.choices[0] if getattr(response, "choices", None) else None

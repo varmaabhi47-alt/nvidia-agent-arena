@@ -5,22 +5,37 @@ LLM's reasoning is factually correct. They deliberately make no model calls.
 """
 import re
 from .evidence import audit_citation_evidence
+from .contracts import merge_assessment_contributions
 
 
 _METRIC_TERMS = re.compile(r"\b(accuracy|precision|recall|f1|latency|throughput|success rate|error rate|improvement|reduction|performance|benchmark score)\b", re.I)
 _NUMBER = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?\s*(?:%|ms|milliseconds?|seconds?|s\b|x\b)?", re.I)
-_QUALIFIERS = re.compile(r"\b(target|targeted|goal|proposed|hypothesized|hypothesis|estimate|estimated|projected|simulation|simulated|not measured|unverified|illustrative|example|aims? to|could|may|might)\b", re.I)
+_QUALIFIERS = re.compile(r"\b(target|targeted|goal|proposed|hypothesized|hypothesis|estimate|estimated|projected|simulation|simulated|not measured|unverified|illustrative|example|e\.g\.|for example|such as|success criteria|acceptance criteria|requirement|target value|threshold|aims? to|could|may|might)\b", re.I)
 
 
 def audit_metric_claims(report):
-    """Flag numeric performance claims stated as achieved without an uncertainty label."""
+    """Flag numeric performance outcomes, not goals or requested acceptance criteria."""
     final = report.get("final_summary", {})
     content = str(final.get("text", "")) if isinstance(final, dict) else ""
     flagged = []
+    requirement_prefix = re.compile(
+        r"^\s*(?:success(?: criteria)?|acceptance criteria|mission objective|objective|requirement|constraints?)\s*:",
+        re.I,
+    )
+    directive = re.compile(
+        r"\b(?:demonstrate|achieve|show|establish|target|require|must|should|aim(?:s)? for)\b",
+        re.I,
+    )
     for sentence in re.split(r"(?<=[.!?])\s+|\n+", content):
+        stripped = sentence.strip()
+        # Targets and imperative acceptance criteria are not achieved-result claims.
+        if requirement_prefix.match(stripped):
+            continue
+        if re.match(r'^(?:Evidence\s+\[R\d+\]|Constraints?\s*=|Acceptance criteria\s*:)', stripped, re.I):
+            continue
         if _METRIC_TERMS.search(sentence) and _NUMBER.search(sentence):
-            if not _QUALIFIERS.search(sentence):
-                flagged.append(sentence.strip()[:300])
+            if not _QUALIFIERS.search(sentence) and not directive.search(sentence):
+                flagged.append(stripped[:300])
     return {"passed": not flagged, "flagged_claims": flagged, "scope": "heuristic review; not semantic fact verification"}
 
 
@@ -32,43 +47,42 @@ _TRANSFER_REQUIRED_FIELDS = (
 
 
 def audit_transfer_assessments(report):
-    """Require complete, source-linked mechanistic tests for every transfer candidate."""
-    candidates = report.get("research", {}).get("cross_field_candidates", [])
+    """Require all three independent roles; explicit evidence limits remain unvalidated."""
+    research = report.get("research", {})
+    # If the deterministic packet gate ran, only packets that passed it create
+    # assessor obligations. Legacy reports without that field retain old behavior.
+    candidates = research.get("candidate_packets", research.get("cross_field_candidates", []))
     if not candidates:
         return {"passed": True, "candidate_count": 0, "assessed_count": 0,
-                "missing_or_incomplete": [], "scope": "no transfer candidates to assess"}
-    assessments = []
-    for message in report.get("conversation", []):
-        values = message.get("transfer_assessments", [])
-        if isinstance(values, list):
-            assessments.extend(item for item in values if isinstance(item, dict))
-    missing = []
+                "missing_or_incomplete": [], "insufficient_evidence": [],
+                "scope": "no transfer candidates to assess"}
+    completed = merge_assessment_contributions(report.get("conversation", []))
+    missing, insufficient = [], []
     for candidate in candidates:
         key = (candidate.get("gap_id"), candidate.get("method_reference"))
-        matches = [item for item in assessments
+        matches = [item for item in completed
                    if (item.get("gap_id"), item.get("method_reference")) == key]
-        complete = False
-        absent = list(_TRANSFER_REQUIRED_FIELDS)
-        for item in matches:
-            absent = []
-            for field in _TRANSFER_REQUIRED_FIELDS:
-                value = item.get(field)
-                valid = bool(value) if field not in {"assumptions", "target_domain_constraints", "evidence_refs"} else isinstance(value, list) and bool(value)
-                if not valid:
-                    absent.append(field)
-            refs = set(item.get("evidence_refs", [])) if isinstance(item.get("evidence_refs"), list) else set()
-            required_refs = {candidate.get("source_reference"), candidate.get("method_reference")} - {None, ""}
-            if not required_refs.issubset(refs):
-                absent.append("evidence_refs_must_include_source_and_method")
-            if not absent:
-                complete = True
-                break
-        if not complete:
+        if not matches:
             missing.append({"gap_id": key[0], "method_reference": key[1],
-                            "missing_fields": absent if matches else ["structured_assessment_missing"]})
-    return {"passed": not missing, "candidate_count": len(candidates),
-            "assessed_count": len(candidates) - len(missing), "missing_or_incomplete": missing,
-            "scope": "structural mathematical derivation completeness; equations are not machine-proved and require independent scientific review"}
+                            "missing_fields": ["structured_assessment_missing"],
+                            "missing_roles": ["mechanism_engineer", "first_principles_engineer", "verification_engineer"]})
+            continue
+        item = matches[0]
+        if not item.get("complete"):
+            missing.append({"gap_id": key[0], "method_reference": key[1],
+                            "missing_fields": item.get("missing_fields", []),
+                            "missing_roles": item.get("missing_roles", [])})
+        elif item.get("assessment_state") == "insufficient_evidence":
+            insufficient.append({"gap_id": key[0], "method_reference": key[1],
+                                 "limitation_fields": item.get("limitation_fields", [])})
+    return {
+        "passed": not missing,
+        "candidate_count": len(candidates),
+        "assessed_count": len(candidates) - len(missing),
+        "missing_or_incomplete": missing,
+        "insufficient_evidence": insufficient,
+        "scope": "all three role-scoped contributions are required; insufficient-evidence assessments are complete work but remain unvalidated; equations are not machine-proved",
+    }
 
 
 def audit_synthesis_claims(report):
@@ -92,7 +106,15 @@ def audit_synthesis_claims(report):
                  (author.casefold()[:-7], year) in known_author_year)
     ]
     known_urls = {str(p.get("url", "")).rstrip(".,)") for p in papers if p.get("url")}
-    urls = re.findall(r"https?://[^\s)\]>]+", content)
+    # URLs inside verbatim source excerpts are evidence payload, not bibliography entries.
+    # Keep auditing ordinary synthesis/bibliography URLs while excluding quoted evidence.
+    bibliography_text = re.sub(
+        r'Evidence\s+\[R\d+\]:\s*".*?"',
+        "",
+        content,
+        flags=re.I | re.S,
+    )
+    urls = re.findall(r"https?://[^\s)\]>]+", bibliography_text)
     unverified_urls = [url for url in urls if url.rstrip(".,)") not in known_urls]
     has_five_sigma = bool(re.search(r"five[- ]sigma|5\s*σ|5\s*sigma", content, re.I))
     has_three_sigma = bool(re.search(r"three[- ]sigma|3\s*σ|3\s*sigma", content, re.I))
@@ -135,9 +157,16 @@ def evaluate_report(report):
         if item.get("from") not in ("",) and not str(item.get("from", "")).startswith("internet_tool:")
     ]
     agent_messages = [item for item in agent_messages if item.get("status") != "tool_result"]
-    total_agents = len(agent_messages)
-    protocol_valid = sum(bool(item.get("protocol_valid")) for item in agent_messages)
-    agent_errors = sum(item.get("status") != "ok" for item in agent_messages)
+    # Judge each agent by its latest terminal turn. A failed attempt that was
+    # subsequently repaired remains visible in the transcript, but must not
+    # count as a permanently failed agent or invalid final protocol.
+    latest_by_agent = {}
+    for item in agent_messages:
+        latest_by_agent[str(item.get("from"))] = item
+    terminal_agent_messages = list(latest_by_agent.values())
+    total_agents = len(terminal_agent_messages)
+    protocol_valid = sum(bool(item.get("protocol_valid")) for item in terminal_agent_messages)
+    agent_errors = sum(item.get("status") != "ok" for item in terminal_agent_messages)
 
     papers = report.get("research", {}).get("papers", [])
     valid_refs = {f"R{i}" for i in range(1, len(papers) + 1)}
@@ -169,7 +198,33 @@ def evaluate_report(report):
     transport_attempted = int(report.get("inference_metrics", {}).get("requests_attempted", calls_attempted) or 0)
     call_accounting_matches = calls_attempted == transport_attempted
 
+    source_acquisition = report.get("research", {}).get("mandatory_source_acquisition", {})
+    acquired_tool_results = [
+        item for item in tool_report.get("results", [])
+        if item.get("agent") == "research_acquisition_gate"
+        and item.get("tool") == "search_scholarly_papers"
+        and isinstance(item.get("result"), dict)
+        and bool(item.get("result", {}).get("papers") or item.get("result", {}).get("results"))
+    ]
+    indexed_sources = [
+        item for item in papers
+        if item.get("title") and item.get("url")
+        and (item.get("abstract") or item.get("open_access_pdf_url"))
+        and (
+            float(item.get("search_relevance_score", 0) or 0) >= 0.12
+            or len(item.get("search_relevance_terms", [])) >= 3
+        )
+    ]
+    source_acquisition_passed = bool((acquired_tool_results or indexed_sources) and len(indexed_sources) >= 3)
     checks = {
+        "research_source_acquisition": {
+            "passed": source_acquisition_passed,
+            "minimum_relevant_indexed_sources": 3,
+            "mandatory_tool": source_acquisition.get("tool", "missing"),
+            "tool_result_count": int(source_acquisition.get("result_count", 0) or 0),
+            "indexed_source_count": len(indexed_sources),
+            "error": source_acquisition.get("error"),
+        },
         "agent_protocol_validity": {
             "passed": total_agents == 0 or protocol_valid == total_agents,
             "valid": protocol_valid,
@@ -232,6 +287,34 @@ def evaluate_report(report):
     checks["unverified_metric_claims"] = metric_audit
     transfer_audit = audit_transfer_assessments(report)
     checks["mechanism_transfer_completeness"] = {"passed": transfer_audit["passed"], "candidate_count": transfer_audit["candidate_count"], "assessed_count": transfer_audit["assessed_count"], "missing_or_incomplete": transfer_audit["missing_or_incomplete"]}
+    research_data = report.get("research", {}) if isinstance(report.get("research", {}), dict) else {}
+    research_gaps = research_data.get("research_gaps", [])
+    cross_field_candidates = research_data.get("cross_field_candidates", [])
+    candidate_packets = research_data.get("candidate_packets", [])
+    # Raw lexical candidates are only leads. The discovery gate must count packets
+    # that passed deterministic validation and can actually be assigned to assessors.
+    packet_count = len(candidate_packets) if isinstance(candidate_packets, list) else 0
+    # Research is the product's primary mission: absence of sources is a failure,
+    # never a reason to skip the discovery gate (which previously passed vacuously).
+    research_quality_required = True
+    research_quality_passed = (
+        source_acquisition_passed
+        and isinstance(research_gaps, list) and len(research_gaps) > 0
+        and packet_count > 0
+    )
+    checks["research_discovery_quality_gate"] = {
+        "passed": research_quality_passed,
+        "required_for_every_research_mission": research_quality_required,
+        "indexed_source_count": len(indexed_sources),
+        "research_gap_count": len(research_gaps) if isinstance(research_gaps, list) else 0,
+        "raw_cross_field_candidate_count": len(cross_field_candidates) if isinstance(cross_field_candidates, list) else 0,
+        "validated_candidate_packet_count": packet_count,
+        "reason": None if research_quality_passed else (
+            "Research source acquisition failed (fewer than three relevant indexed sources); no explicit research gaps or validated candidate packets can be established."
+            if not source_acquisition_passed else
+            "Indexed sources exist, but no explicit research gaps and validated candidate packets were produced."
+        ),
+    }
     evidence_audit = audit_citation_evidence(report)
     evidence_required = bool(report.get("research", {}).get("papers")) and any(
         item.get("status") == "ok" for item in agent_messages

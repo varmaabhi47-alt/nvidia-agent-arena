@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, feature/evidence-grounding-gates]
+    branches: [main, feature/evidence-grounding-gates, feat/research-orchestration-v2]
   workflow_dispatch:
     inputs:
       task:
@@ -13,30 +13,35 @@ on:
         type: string
         # No generic default: require a specific user-supplied research question.
       max_calls:
-        description: "Hard ceiling for total NVIDIA calls, including final summary"
+        description: "Hard ceiling for total NVIDIA inference requests, including repair and recovery"
         required: true
         type: choice
-        options: ["16", "12", "10", "6"]
-        default: "12"
+        options: ["20", "16", "12", "10", "6"]
+        default: "16"
       max_tokens:
         description: "Maximum output tokens per call"
         required: true
         type: choice
-        options: ["250", "500", "700"]
-        default: "500"
+        options: ["500", "700", "1200", "1600", "2048"]
+        default: "1600"
       client_backend:
         description: "Inference transport for the live team run"
         required: true
         type: choice
         options: ["pydantic_ai", "openai"]
         default: "pydantic_ai"
+      test_only:
+        description: "Run offline tests only; do not call NVIDIA or start a research mission"
+        required: true
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 jobs:
   test:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' || inputs.test_only
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,10 +50,11 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -r requirements.txt
       - run: python -m arena.cli selftest
+      - run: python -m unittest eval.test_synthesis_bibliography
       - run: node --check worker/index.js
 
   live-arena:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.test_only
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -58,19 +64,23 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -r requirements.txt
       - name: Run offline checks
-        run: python -m arena.cli selftest
+        run: |
+          python -m arena.cli selftest
+          python -m unittest eval.test_synthesis_bibliography
       - name: Run NVIDIA research team
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           NVIDIA_BASE_URL: https://integrate.api.nvidia.com/v1
           GITHUB_TOKEN: ${{ github.token }}
-        run: >-
-          python -m arena.cli run
-          "${{ inputs.task }}"
-          --auto-model
-          --max-calls "${{ inputs.max_calls }}"
-          --max-tokens "${{ inputs.max_tokens }}"
-          --client-backend "${{ inputs.client_backend }}"
+          ARENA_TASK: ${{ inputs.task }}
+          ARENA_MAX_CALLS: ${{ inputs.max_calls }}
+          ARENA_MAX_TOKENS: ${{ inputs.max_tokens }}
+          ARENA_CLIENT_BACKEND: ${{ inputs.client_backend }}
+        run: |
+          python -m arena.cli run "$ARENA_TASK" --auto-model \
+            --max-calls "$ARENA_MAX_CALLS" \
+            --max-tokens "$ARENA_MAX_TOKENS" \
+            --client-backend "$ARENA_CLIENT_BACKEND"
       - name: Upload full conversation transcript
         if: always()
         uses: actions/upload-artifact@v4
@@ -82,7 +92,7 @@ jobs:
 
   sandbox-verify:
     needs: live-arena
-    if: always() && github.event_name == 'workflow_dispatch' && needs.live-arena.result != 'cancelled'
+    if: always() && github.event_name == 'workflow_dispatch' && !inputs.test_only && needs.live-arena.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

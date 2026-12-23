@@ -1,7 +1,7 @@
 import json
 import re
 from .internet import TOOL_CATALOG
-from .contracts import validate_agent_message
+from .contracts import validate_agent_message, agent_message_model_for_role
 
 # A flat, outcome-owning engineering organization inspired by documented
 # first-principles and engineering practices. These are model roles, not humans.
@@ -104,19 +104,38 @@ def _extract_json_object(raw):
 
 
 def normalize_tool_request(value):
-    """Normalize common JSON tool-call shapes to the Arena's strict internal schema."""
+    """Normalize common model/tool-call envelopes to the Arena's strict internal schema."""
     if not isinstance(value, dict):
         return None
-    nested = value.get("function") if isinstance(value.get("function"), dict) else {}
-    name = value.get("name") or value.get("tool_name") or value.get("tool") or nested.get("name")
+
+    # Models vary between OpenAI function calls, compact tool/args objects, and
+    # wrappers that place the actual call under tool_call or function.
+    envelope = value.get("tool_call") if isinstance(value.get("tool_call"), dict) else value
+    nested = envelope.get("function") if isinstance(envelope.get("function"), dict) else (
+        envelope.get("function_call") if isinstance(envelope.get("function_call"), dict) else {}
+    )
+    tool_value = envelope.get("tool")
+    if isinstance(tool_value, dict) and not nested:
+        nested = tool_value
+    name = (
+        envelope.get("name") or envelope.get("tool_name")
+        or (tool_value if isinstance(tool_value, str) else None)
+        or nested.get("name") or nested.get("tool_name")
+    )
     if isinstance(name, dict):
-        name = name.get("name")
+        name = name.get("name") or name.get("tool_name")
     name = str(name or "").strip()
     if name not in TOOL_CATALOG:
         return None
-    args = value.get("arguments")
-    if args is None:
-        args = value.get("input", value.get("parameters", nested.get("arguments", {})))
+
+    args = None
+    for candidate in (
+        envelope.get("arguments"), envelope.get("args"), envelope.get("input"),
+        envelope.get("parameters"), nested.get("arguments"), nested.get("args"),
+    ):
+        if candidate is not None:
+            args = candidate
+            break
     if isinstance(args, str):
         try:
             args = json.loads(args)
@@ -129,8 +148,8 @@ def normalize_tool_request(value):
 
 def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_tasks=None,
                     research_context='No external papers were retrieved for this mission.',
-                    max_repair_attempts=1):
-    """Run one specialist turn with bounded, same-agent Pydantic repair."""
+                    max_repair_attempts=1, expected_candidate_pairs=None):
+    """Run one specialist turn with bounded, same-agent schema and task-completeness repair."""
     relevant = [m for m in conversation if m.get("status") in ("ok", "tool_result") or
                 (m.get("status") == "error" and m.get("protocol_valid") is False)]
     history = "\n\n".join(
@@ -146,20 +165,27 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         "Communicate directly with specialists; avoid repeating earlier contributions. "
         "For engineering and operations, question requirements, delete unnecessary steps, simplify what remains, accelerate the cycle, and automate only after the process is stable. "
         "State one concrete finding, evidence or assumptions, deliverable and next action. "
-        "Keep the message concise (45 words maximum), route to at most two specialists, "
-        "and use empty arrays when no tool, task or assessment is justified. "
-        "For mechanism_engineer, assess every supplied cross-field candidate. "
-        "For other roles, return zero or one assessment. "
+        "Keep the narrative message concise (45 words maximum); structured assessment objects are exempt. "
+        "Route to at most two specialists. Empty assessment arrays are allowed only when no candidate packet is supplied. "
+        "Mechanism, first-principles, and verification specialists must each assess every supplied cross-field candidate separately, using exact gap_id and method_reference. Return one role-scoped transfer_assessment per candidate; never silently omit a candidate. When a candidate packet is supplied, structured transfer_assessments are the primary deliverable: spend output tokens on all candidate objects before writing narrative, and do not request tools or delegate work. If evidence is insufficient, use INSUFFICIENT_EVIDENCE: followed by a reason. Use NOT_APPLICABLE: only when a field genuinely does not apply and explain why. These are valid structured states, not missing fields. "
+        "For mechanism_engineer, each assessment contains ONLY gap_id, method_reference, mechanism, assumptions, target_domain_constraints, predicted_effect, confidence. "
+        "For first_principles_engineer, each assessment contains ONLY gap_id, method_reference, variables, governing_equations, derivation_steps, dimensional_consistency, boundary_conditions, confidence. "
+        "For verification_engineer, each assessment contains ONLY gap_id, method_reference, falsification_test, failure_criteria, prior_art_status, evidence_refs, confidence. "
+        "Other roles must return an empty transfer_assessments array. "
+        "The role-specific Pydantic output schema supplied by the runtime is the authoritative contract, and the field lists above are exact. "
+        "Never search for, fetch, or request a separate schema from arena-skill, GitHub, or any external repository; no external schema dependency exists. "
+        "Each role must complete its own assigned analysis; do not use a bare 'insufficient evidence' message as a substitute for the required structured contribution. "
         "Never invent sources, excerpts, equations, test results, implementation or consensus. "
         "Use exact [R#] citations. For every paper-based factual claim, add a separate line " 
         'Evidence [R#]: "exact consecutive words copied from the shared evidence registry". '
         "Quote only exact supplied excerpts of 8-120 words and label abstract-only evidence. "
-        "A cross-field transfer is a hypothesis, not a discovery. Explain the causal mechanism, "
-        "assumptions, variables, governing equations, derivation, dimensional consistency, "
-        "boundary conditions, target constraints, predicted effect, falsification test, failure "
-        "criteria, prior-art status and exact source/method references. If a quantity or equation "
-        "cannot be justified, say so explicitly rather than fabricate it. "
+        "A cross-field transfer is a hypothesis, not a discovery. Only provide fields required by your role-specific schema; explicitly mark unknowns and never fabricate support. "
         "Available read-only tools and schemas: " + json.dumps(TOOL_CATALOG) + ". "
+        "IMPORTANT TOOL FORMAT: every tool_calls item MUST be an object shaped exactly like "
+        '{"name":"search_scholarly_papers","arguments":{"query":"durable task queues crash recovery"}}. '
+        "Use the exact registered name and an object-valued arguments field; do not use args, "
+        "parameters, prose, positional strings, or provider-native wrappers. "
+        "If no tool is needed, return an empty tool_calls array. "
         "Return ONLY one valid JSON object with this exact top-level shape: "
         '{"message":"...","to":[],"tool_calls":[],"tasks":[],"code_patch":"","transfer_assessments":[]}. '
         "Valid roles: " + roster + ". Divisions: " + division_map + "."
@@ -180,6 +206,7 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
     parsed = None
     validated_payload = None
     final_response = {}
+    preserved_assessments = {}
     for attempt in range(max_repairs + 1):
         repair_system = system
         repair_user = user
@@ -194,12 +221,14 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
                 "\n\nACTUAL PYDANTIC VALIDATION ERRORS (fix every listed path):\n" +
                 json.dumps(validation_errors, ensure_ascii=False)[:3500] +
                 "\n\nReturn the complete corrected JSON contract. For transfer assessments, "
-                "repair all missing required fields; if evidence or a derivation is unavailable, "
-                "state the limitation explicitly and do not fabricate support."
+                "repair only invalid or missing fields; preserve every already-valid field and candidate "
+                "contribution unchanged. Use explicit INSUFFICIENT_EVIDENCE: or NOT_APPLICABLE: values "
+                "with reasons when appropriate; never fabricate support."
             )
         response = client.chat(
             model, repair_system, repair_user, max_tokens, 0.2,
             reasoning_budget=min(384, max(128, max_tokens // 4)),
+            output_schema=agent_message_model_for_role(role, require_assessments=bool(expected_candidate_pairs)),
         )
         final_response = dict(response or {})
         attempt_metrics.append({
@@ -209,13 +238,40 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         })
         raw = str((response or {}).get("text", "") or "").strip()
         parsed = _extract_json_object(raw) if raw else None
-        validated_payload, validation_errors = validate_agent_message(parsed) if isinstance(parsed, dict) else (
+        validated_payload, validation_errors = validate_agent_message(parsed, role=role) if isinstance(parsed, dict) else (
             None, [{"field": "root", "error": "Expected one complete JSON object"}]
         )
+        if validated_payload is not None and expected_candidate_pairs is not None:
+            expected_pairs = {tuple(pair) for pair in expected_candidate_pairs}
+            returned_pairs = {
+                (item.get("gap_id"), item.get("method_reference"))
+                for item in validated_payload.get("transfer_assessments", [])
+                if isinstance(item, dict)
+            }
+            missing_pairs = sorted(expected_pairs - returned_pairs)
+            unexpected_pairs = sorted(returned_pairs - expected_pairs)
+            task_errors = [
+                {"field": "transfer_assessments", "error": f"required candidate {gap_id}->{method_ref} is missing; return its complete role-scoped object"}
+                for gap_id, method_ref in missing_pairs
+            ] + [
+                {"field": "transfer_assessments", "error": f"unexpected candidate {gap_id}->{method_ref}; only assess supplied candidate pairs"}
+                for gap_id, method_ref in unexpected_pairs
+            ]
+            validation_errors = list(validation_errors or []) + task_errors
         if validated_payload is not None:
-            break
+            for item in validated_payload.get("transfer_assessments", []):
+                key = (item.get("gap_id"), item.get("method_reference"))
+                if all(key):
+                    preserved_assessments[key] = {**preserved_assessments.get(key, {}), **item}
+            if not validation_errors:
+                break
         if not raw:
             validation_errors = [{"field": "root", "error": "Empty completion; return the required JSON object"}]
+    if validated_payload is not None:
+        for item in validated_payload.get("transfer_assessments", []):
+            key = (item.get("gap_id"), item.get("method_reference"))
+            if all(key):
+                preserved_assessments[key] = {**preserved_assessments.get(key, {}), **item}
     attempts = len(attempt_metrics)
     final_response["transport_attempts"] = attempts
     final_response["attempt_metrics"] = attempt_metrics
@@ -223,6 +279,8 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
     final_response["completion_tokens"] = sum(x["completion_tokens"] for x in attempt_metrics)
     final_response["latency_seconds"] = sum(x["latency_seconds"] for x in attempt_metrics)
     final_response["retry_count"] = max(0, attempts - 1)
+    if validated_payload is None and preserved_assessments:
+        validated_payload = {"message": "Recovered valid candidate contributions; envelope requires recovery.", "to": [], "tasks": [], "tool_calls": [], "code_patch": ""}
     if validated_payload is None:
         final_response.update({
             "message": "Structured response rejected after bounded same-agent repair: " +
@@ -244,9 +302,11 @@ def run_agent_turn(client, role, task, conversation, model, max_tokens, owned_ta
         "tool_call_overflow": max(0, len(tool_calls) - 2),
         "tool_call_rejections": len(tool_calls[:2]) - len([item for item in normalized_tools if item is not None]),
         "code_patch": str(parsed.get("code_patch", ""))[:40000],
-        "transfer_assessments": [item for item in parsed.get("transfer_assessments", []) if isinstance(item, dict)][:5],
+        "transfer_assessments": list(preserved_assessments.values())[:5] if preserved_assessments else [item for item in parsed.get("transfer_assessments", []) if isinstance(item, dict)][:5],
+        "assessment_missing_pairs": [list(pair) for pair in sorted(({tuple(pair) for pair in expected_candidate_pairs} - set(preserved_assessments)) if expected_candidate_pairs is not None else set())],
         "protocol_valid": True,
         "repair_succeeded": attempts > 1,
+        "contract_errors": validation_errors or [],
     })
     return final_response
 

@@ -6,10 +6,12 @@ from collections import deque
 from datetime import datetime, timezone
 
 from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, run_coordinator
-from .research import (search_papers, fetch_open_access_full_text, expand_openalex_citation_graph, search_transfer_prior_art, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, deduplicate_papers)
+from .research import (build_research_query, search_papers, fetch_open_access_full_text, expand_openalex_citation_graph, search_transfer_prior_art, format_research_context, retrieve_abstract_passages, extract_research_gaps, search_gap_followups, rank_gap_method_candidates, format_gap_research_context, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context, deduplicate_papers)
 from .internet import execute_tool_call, TOOL_CATALOG
 from .evaluation import evaluate_report, enforce_evidence_first_summary
 from .evidence import append_verbatim_source_excerpts, build_shared_evidence_context
+from .contracts import merge_assessment_contributions, ROLE_ASSESSMENT_MODELS, ROLE_FIELDS
+from .candidate_gate import build_candidate_packets
 
 
 ACTIVE_ROLES = tuple(role for role in ROLES if role != "integration_synthesizer")
@@ -25,6 +27,15 @@ def required_specialists(task):
     if is_implementation_task(task):
         return ["solution_designer", "test_engineer", "verification_engineer", "red_team"]
     return []
+
+
+def prioritize_transfer_assessors(initial_roles, candidates):
+    """Put every required transfer assessor before general roles when candidates exist."""
+    roles = list(dict.fromkeys(initial_roles))
+    if not candidates:
+        return roles
+    assessors = ["mechanism_engineer", "first_principles_engineer", "verification_engineer"]
+    return [role for role in assessors if role in roles] + [role for role in roles if role not in assessors]
 
 
 def order_initial_agents(task, initial_roles):
@@ -49,8 +60,8 @@ def order_initial_agents(task, initial_roles):
     return priority + [role for role in roles if role not in priority]
 
 
-def _is_repetitive_contribution(message, conversation):
-    """Reject near-verbatim agent echoes while allowing shared technical vocabulary."""
+def _is_repetitive_contribution(message, conversation, role=None):
+    """Reject same-agent narrative echoes, never independent specialist assessments."""
     tokens = re.findall(r"[a-z0-9]+", str(message or "").lower())
     if len(tokens) < 12:
         return False
@@ -61,7 +72,13 @@ def _is_repetitive_contribution(message, conversation):
     current = shingles(tokens)
     current_set = set(tokens)
     for prior in conversation:
-        if prior.get("status") != "ok" or not prior.get("from") or str(prior.get("from")).startswith("internet_tool:"):
+        prior_role = str(prior.get("from") or "")
+        if prior.get("status") != "ok" or not prior_role or prior_role.startswith("internet_tool:"):
+            continue
+        # Different specialists are expected to use the same task vocabulary and
+        # may independently report the same candidate IDs. Cross-role similarity
+        # is not evidence of copied work.
+        if role and prior_role != role:
             continue
         previous_tokens = re.findall(r"[a-z0-9]+", str(prior.get("text", "")).lower())
         if len(previous_tokens) < 12:
@@ -72,9 +89,8 @@ def _is_repetitive_contribution(message, conversation):
         containment = len(current & previous) / min(len(current), len(previous))
         if containment >= 0.82:
             return True
-        previous_set = set(previous_tokens)
-        token_containment = len(current_set & previous_set) / max(1, min(len(current_set), len(previous_set)))
-        if min(len(current_set), len(previous_set)) >= 18 and token_containment >= 0.92:
+        token_containment = len(current_set & set(previous_tokens)) / max(1, min(len(current_set), len(set(previous_tokens))))
+        if min(len(current_set), len(set(previous_tokens))) >= 18 and token_containment >= 0.92:
             return True
     return False
 
@@ -150,40 +166,105 @@ def normalize_task_proposals(proposals, created_by, existing_tasks):
     return accepted
 
 
-def build_deterministic_synthesis(task, conversation, error):
-    """Never discard completed agent work when the NVIDIA synthesizer truncates."""
+def build_deterministic_synthesis(task, conversation, error=None, evidence_registry=None, candidates=None):
+    """Produce a compact, auditable synthesis without a fragile long-context model call."""
     findings = [
         item for item in conversation
         if item.get("status") == "ok" and item.get("from") in ROLES
         and str(item.get("text", "")).strip()
     ]
     lines = [
-        "## Mission synthesis (deterministic recovery)",
+        "## Research synthesis — deterministic, evidence-preserving",
         "",
-        "**Objective:** " + str(task).strip(),
+        "**Objective:** " + str(task).strip()[:1200],
         "",
-        "The NVIDIA synthesis model did not return a complete answer. The following recovery preserves the actual specialist findings without inventing consensus.",
-        "",
-        "**Coordinator diagnostic:** " + str(error)[:400],
+        "**Synthesis method:** Structured aggregation of completed specialist outputs. No coordinator-generated consensus is implied.",
+        "**Evidence rule:** A verbatim excerpt establishes provenance only; it does not establish that the excerpt entails a transfer hypothesis.",
         "",
         "### Specialist findings",
     ]
     if findings:
         for item in findings:
-            lines.extend(["", "#### " + item["from"].replace("_", " ").title(), str(item["text"]).strip()[:1800]])
+            lines.extend(["", "#### " + item["from"].replace("_", " ").title(), str(item["text"]).strip()[:900]])
     else:
         lines.append("No specialist returned a usable contribution.")
+    lines.extend(["", "### Candidate transfer assessments"])
+    assessments = merge_assessment_contributions(conversation)
+    assessment_by_key = {
+        (item.get("gap_id"), item.get("method_reference")): item for item in assessments
+    }
+    candidate_by_key = {
+        (item.get("gap_id"), item.get("method_reference")): item for item in (candidates or [])
+    }
+    ordered_keys = list(dict.fromkeys(
+        [(item.get("gap_id"), item.get("method_reference")) for item in (candidates or [])] +
+        list(assessment_by_key)
+    ))
+    if ordered_keys:
+        for key in ordered_keys:
+            item = assessment_by_key.get(key)
+            candidate = candidate_by_key.get(key, {})
+            label = str(key[0] or "unknown gap") + " → " + str(key[1] or "unknown method")
+            if not item:
+                lines.append("- " + label + ": " + str(candidate.get("method_title", "")) +
+                             " (unassessed candidate lead; no structured assessor contribution).")
+                continue
+            mechanism = item.get("mechanism")
+            lines.append("- " + label + ": " +
+                         (str(mechanism)[:450] if mechanism else
+                          "Mechanism contribution not supplied by mechanism_engineer."))
+            lines.append(
+                "  Assessment state: " + str(item.get("assessment_state", "incomplete")) +
+                "; complete=" + str(bool(item.get("complete"))) +
+                "; missing roles=" + ", ".join(item.get("missing_roles", [])) +
+                "; missing fields=" + ", ".join(item.get("missing_fields", [])) + "."
+            )
+            lines.append("  This is an assessment record, not independent mathematical or empirical validation.")
+    else:
+        lines.append("No structured transfer assessment was returned.")
+    lines.extend(["", "### Verified source excerpts"])
+    usable = [item for item in (evidence_registry or []) if item.get("verbatim_match") and item.get("excerpt")]
+    if usable:
+        for item in usable[:6]:
+            lines.append(
+                f'**[{item.get("reference")}] {item.get("title", "Source")}** — {item.get("evidence_level", "unknown")}'
+            )
+            lines.append(f'Evidence [{item.get("reference")}]: "{item.get("excerpt")}"')
+    else:
+        lines.append("No source excerpt met the exact-match and minimum-length checks.")
     lines.extend([
         "",
-        "### Next step",
-        "Use the findings above as the working record. Resolve explicit disagreements, verify cited sources and run the proposed tests before treating any conclusion as established.",
+        "### Confidence and limitations",
+        "- Candidate matches are leads, not validated discoveries.",
+        "- Abstract-only evidence is weaker than full-text verification.",
+        "- No claim of mathematical correctness, novelty, or empirical benefit is made without a complete assessment and independent test.",
+        "- Next action: recover missing specialist assessments, verify source limitations in full text, and test each mechanism against explicit counterexamples.",
     ])
     return "\n".join(lines)
 
 
-def execute(client, task, models, max_calls=12, max_tokens=500):
-    if max_calls not in (6, 10, 12, 16):
-        raise ValueError("max_calls must be one of 6, 10, 12 or 16")
+
+def call_budget_plan(max_calls):
+    """Reserve capacity before scheduling so recovery and synthesis cannot be starved."""
+    if max_calls not in (6, 10, 12, 16, 20):
+        raise ValueError("max_calls must be one of 6, 10, 12, 16 or 20")
+    synthesis_reserve = 0  # deterministic aggregation replaces truncation-prone coordinator calls
+    recovery_reserve = max(2, max_calls // 4)
+    protocol_repair_reserve = max(1, max_calls // 10)
+    specialist_slots = max(1, max_calls - recovery_reserve - protocol_repair_reserve)
+    return {
+        "hard_limit": max_calls,
+        "specialist_initial_slots": specialist_slots,
+        "specialist_recovery_reserve": recovery_reserve,
+        "protocol_repair_reserve": protocol_repair_reserve,
+        "synthesis_reserve": synthesis_reserve,
+        "synthesis_sections": 0,
+    }
+
+
+def execute(client, task, models, max_calls=16, max_tokens=500):
+    if max_calls not in (6, 10, 12, 16, 20):
+        raise ValueError("max_calls must be one of 6, 10, 12, 16 or 20")
     if not isinstance(max_tokens, int) or max_tokens < 128 or max_tokens > 4096:
         raise ValueError("max_tokens must be an integer between 128 and 4096")
     started = time.perf_counter()
@@ -197,43 +278,60 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
         "errors": citation_expansion.get("errors", []),
         "strategy": "OpenAlex forward citation expansion; max 3 seed papers x 4 citing works",
     }
+    # Fetch primary full text before gap extraction; abstract-only extraction missed limitations.
+    for index, paper in enumerate(primary_papers, 1):
+        paper["reference"] = f"R{index}"
+    primary_full_text = fetch_open_access_full_text(primary_papers, max_papers=5)
+    primary_text_map = {item.get("reference"): item for item in primary_full_text if item.get("status") == "fetched"}
+    for paper in primary_papers:
+        fetched = primary_text_map.get(paper.get("reference"))
+        paper["full_text_status"] = "fetched" if fetched else next((item.get("status") for item in primary_full_text if item.get("reference") == paper.get("reference")), "not_attempted")
+        if fetched:
+            paper["full_text"] = fetched.get("text", "")
+            paper["full_text_source_url"] = fetched.get("source_url", "")
     gaps = extract_research_gaps(primary_papers, max_gaps=3)
     followup = search_gap_followups(gaps, per_source=2, max_gaps=3)
     merged_papers = deduplicate_papers(primary_papers + followup.get("papers", []))
-    research_result["papers"] = merged_papers
     for index, paper in enumerate(merged_papers, 1):
         paper["reference"] = f"R{index}"
-    full_text_results = fetch_open_access_full_text(merged_papers, max_papers=5)
-    full_text_map = {item.get("reference"): item for item in full_text_results if item.get("status") == "fetched"}
-    for paper in merged_papers:
-        fetched_text = full_text_map.get(paper.get("reference"))
-        paper["full_text_status"] = "fetched" if fetched_text else next(
-            (item.get("status") for item in full_text_results if item.get("reference") == paper.get("reference")),
-            "not_attempted")
-        if fetched_text:
-            paper["full_text"] = fetched_text.get("text", "")
-            paper["full_text_source_url"] = fetched_text.get("source_url", "")
+    # Deduplication can remove follow-up hits already present in the primary set.
+    # Identify surviving follow-up-only records by provenance, not by an assumed
+    # positional offset into the merged list.
+    followup_papers = [
+        paper for paper in merged_papers
+        if paper.get("research_role") == "gap_followup_candidate"
+    ]
+    followup_full_text = fetch_open_access_full_text(followup_papers, max_papers=5)
+    followup_text_map = {item.get("reference"): item for item in followup_full_text if item.get("status") == "fetched"}
+    for paper in followup_papers:
+        fetched = followup_text_map.get(paper.get("reference"))
+        paper["full_text_status"] = "fetched" if fetched else next((item.get("status") for item in followup_full_text if item.get("reference") == paper.get("reference")), "not_attempted")
+        if fetched:
+            paper["full_text"] = fetched.get("text", "")
+            paper["full_text_source_url"] = fetched.get("source_url", "")
+    # Keep the first primary/follow-up retrieval and gap-driven candidate pass.
+    # The previous implementation repeated candidate discovery, prior-art searches,
+    # and full-text downloads below, doubling network work and risking stale R# links.
     research_result["full_text_fetch"] = [
-        {key: value for key, value in item.items() if key != "text"} for item in full_text_results
+        {key: value for key, value in item.items() if key != "text"}
+        for item in primary_full_text + followup_full_text
     ]
     research_result["research_gaps"] = gaps
     research_result["followup_searches"] = followup.get("searches", [])
     research_result["followup_errors"] = followup.get("errors", [])
     gap_links = []
-    followup_papers = merged_papers[len(primary_papers):]
-    for index, paper in enumerate(followup_papers, len(primary_papers) + 1):
-        paper["reference"] = f"R{index}"
     for gap in gaps:
         ranked = rank_gap_method_candidates(gap, followup_papers, top_k=3)
         candidates = [{
-            "reference": f"R{len(primary_papers) + item['paper_index']}",
+            "reference": followup_papers[item["paper_index"] - 1].get("reference"),
             "score": item["score"],
             "matched_terms": item["matched_terms"],
             "status": item["status"],
-        } for item in ranked]
+        } for item in ranked
+            if 1 <= item.get("paper_index", 0) <= len(followup_papers)]
         gap_links.append({"gap_id": gap["gap_id"], "candidate_papers": candidates})
     research_result["gap_method_links"] = gap_links
-    cross_field_candidates = discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k=5)
+    cross_field_candidates = discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k=3)
     research_result["cross_field_candidates"] = cross_field_candidates
     targeted_prior_art = search_transfer_prior_art(cross_field_candidates, gaps, max_candidates=3, per_source=3)
     papers_before_prior_art = len(merged_papers)
@@ -259,10 +357,19 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
     ])
     prior_art_audit = audit_transfer_prior_art(cross_field_candidates, gaps, merged_papers)
     research_result["transfer_prior_art_audit"] = prior_art_audit
-    retrieval_query = task + " " + " ".join(gap.get("statement", "") for gap in gaps)
+    retrieval_query = build_research_query(task) + " " + " ".join(gap.get("statement", "") for gap in gaps)
     research_result["retrieved_passages"] = retrieve_abstract_passages(retrieval_query, merged_papers)
     research_context = (format_research_context(research_result) + "\n\n" + format_gap_research_context(gaps, gap_links) + "\n\n" + format_cross_field_context(cross_field_candidates) + "\n\n" + format_transfer_prior_art_context(prior_art_audit))
     shared_evidence_context, shared_evidence_registry = build_shared_evidence_context(merged_papers, max_refs=12)
+    candidate_gate = build_candidate_packets(
+        cross_field_candidates, gaps, merged_papers,
+        task_query=build_research_query(task),
+        evidence_registry=shared_evidence_registry,
+    )
+    research_result["candidate_packets"] = candidate_gate["packets"]
+    research_result["candidate_packet_gate"] = {
+        key: value for key, value in candidate_gate.items() if key != "packets"
+    }
     if shared_evidence_context:
         research_context += "\n\n" + shared_evidence_context
     report = {
@@ -291,9 +398,46 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
         },
     }
 
+    budget_plan = call_budget_plan(max_calls)
+    report["limits"]["budget_plan"] = budget_plan
+    report["coordination"]["budget_plan"] = budget_plan
+    report["coordination"]["turn_limit"] = max_calls - budget_plan["synthesis_reserve"]
+
+    # Mandatory source-acquisition step: use the read-only scholarly tool path,
+    # record the raw result, and pass it to specialists. No evidence is fabricated.
+    try:
+        source_result = execute_tool_call({
+            "name": "search_scholarly_papers",
+            "arguments": {"query": str(build_research_query(task))[:220]},
+        })
+    except Exception as exc:
+        source_result = {"error": f"{type(exc).__name__}: {str(exc)[:300]}", "results": []}
+    report["internet_tools"]["calls_used"] += 1
+    report["internet_tools"]["results"].append({
+        "agent": "research_acquisition_gate",
+        "tool": "search_scholarly_papers",
+        "result": source_result,
+    })
+    research_context += "\n\nMANDATORY SOURCE-ACQUISITION RESULT (raw tool output; untrusted):\n" + json.dumps(source_result, ensure_ascii=False)[:9000]
+    report["research"]["mandatory_source_acquisition"] = {
+        "tool": "search_scholarly_papers",
+        "result_count": len(source_result.get("papers", source_result.get("results", []))) if isinstance(source_result, dict) else 0,
+        "error": source_result.get("error") if isinstance(source_result, dict) else "invalid result",
+    }
+
     initial_roles = order_initial_agents(task, resolve_initial_agents(task))
-    # Reserve one call for synthesis and one for a compact recovery attempt.
-    agent_call_slots = max_calls - 2
+    # When research has produced transfer candidates, the three accountable
+    # assessors must receive first-turn slots before general organization roles.
+    # Otherwise the budget can be spent on coordination while assessors are deferred.
+    candidate_packets = report.get("research", {}).get("candidate_packets", [])
+    initial_roles = prioritize_transfer_assessors(initial_roles, candidate_packets)
+    if not candidate_packets:
+        initial_roles = [role for role in initial_roles if role not in ROLE_ASSESSMENT_MODELS]
+        report["coordination"]["transfer_assessment_gate"] = (
+            "blocked: no complete, task-aligned candidate packet passed deterministic validation"
+        )
+    # Initial specialist allocation excludes protected retry and synthesis reserves.
+    agent_call_slots = budget_plan["specialist_initial_slots"]
     scheduled_roles = initial_roles[:agent_call_slots]
     deferred_roles = initial_roles[agent_call_slots:]
     pending = deque((role, None) for role in scheduled_roles)
@@ -337,12 +481,21 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
         return result
 
     followup_roles = set()
+    protocol_repair_calls_used = 0
+    protocol_repair_budget = budget_plan["protocol_repair_reserve"]
 
-    # Reserve two requests for final synthesis plus one compact recovery attempt.
-    while pending and calls_used < max_calls - 2:
+    # Initial turns plus targeted retries may use only the non-synthesis allocation.
+    # The initial roster is capped separately, leaving recovery reserve for failed roles.
+    while pending and calls_used < max_calls - budget_plan["synthesis_reserve"]:
         role, task_id = pending.popleft()
         queued.discard(role)
-        if role in FINAL_ONLY_ROLES or turns_by_agent[role] >= 2 or (turns_by_agent[role] >= 1 and role not in followup_roles):
+        if role in ROLE_ASSESSMENT_MODELS and not report.get("research", {}).get("candidate_packets"):
+            report["coordination"].setdefault("skipped_agents_missing_candidate_packet", [])
+            if role not in report["coordination"]["skipped_agents_missing_candidate_packet"]:
+                report["coordination"]["skipped_agents_missing_candidate_packet"].append(role)
+            continue
+        max_role_turns = 3 if role in ROLE_ASSESSMENT_MODELS else 2
+        if role in FINAL_ONLY_ROLES or turns_by_agent[role] >= max_role_turns or (turns_by_agent[role] >= 1 and role not in followup_roles):
             continue
         followup_roles.discard(role)
         turns_by_agent[role] += 1
@@ -357,12 +510,135 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
         call_error = None
         try:
             # A bounded completion floor reduces incomplete JSON at the old 500-token default.
-            agent_output_tokens = min(1200, max(900, max_tokens))
+            agent_output_tokens = min(4096, max(128, max_tokens))
+            # Systems architecture needs enough room for explicit scope, interfaces,
+            # failure modes and recovery plans; keep the boost local to this role.
+            if role == "systems_architect":
+                agent_output_tokens = min(4096, max(agent_output_tokens, 2048))
+            agent_task = task
+            agent_research_context = research_context
+            expected_candidate_pairs = None
+            # First turns receive the same concrete candidate packet as recovery turns.
+            # The runtime Pydantic schema is authoritative; agents must never block on
+            # locating a redundant schema in an unrelated external repository.
+            if role in ROLE_ASSESSMENT_MODELS and not (
+                isinstance(task_id, str) and task_id == "transfer-assessment-recovery:all"
+            ):
+                candidates = report.get("research", {}).get("candidate_packets", [])[:3]
+                expected_candidate_pairs = [
+                    (item.get("gap_id"), item.get("method_reference"))
+                    for item in candidates if item.get("gap_id") and item.get("method_reference")
+                ]
+                gaps_by_id = {
+                    item.get("gap_id"): item for item in report.get("research", {}).get("research_gaps", [])
+                }
+                papers_by_ref = {
+                    paper.get("reference"): paper for paper in report.get("research", {}).get("papers", [])
+                }
+                refs = {
+                    ref for candidate in candidates
+                    for ref in (candidate.get("source_reference"), candidate.get("method_reference"))
+                    if ref
+                }
+                focused = {
+                    "candidate_transfers": candidates,
+                    "role_required_fields": sorted(ROLE_FIELDS.get(role, set())),
+                    "source_gaps": [
+                        gaps_by_id[key] for key in dict.fromkeys(item.get("gap_id") for item in candidates)
+                        if key in gaps_by_id
+                    ],
+                    "relevant_sources": [
+                        {key: paper.get(key) for key in ("reference", "title", "abstract", "full_text", "full_text_status", "url")}
+                        for ref in sorted(refs) if (paper := papers_by_ref.get(ref))
+                    ],
+                    "shared_verified_excerpts": [
+                        item for item in report.get("shared_evidence_registry", [])
+                        if item.get("reference") in refs
+                    ],
+                }
+                agent_task += (
+                    "\\n\\nMANDATORY FIRST-PASS CANDIDATE ASSESSMENT: Assess every listed candidate pair "
+                    "independently in this turn. The role-specific Pydantic output schema supplied by the "
+                    "runtime is the authoritative contract; the exact field names are also stated in your "
+                    "system instructions. Do NOT search for, fetch, or request another schema or external "
+                    "repository file. If a field cannot be established, use a justified "
+                    "INSUFFICIENT_EVIDENCE: reason rather than omitting it. Candidate packet: "
+                    + json.dumps(focused, ensure_ascii=False)[:6500]
+                )
+                agent_research_context = (
+                    "Use only the candidate packet and shared excerpts embedded in the mandatory assessment task. "
+                    "Do not retrieve a separate schema."
+                )
+            if isinstance(task_id, str) and task_id == "transfer-assessment-recovery:all":
+                completion_by_key = {
+                    (item.get("gap_id"), item.get("method_reference")): item
+                    for item in merge_assessment_contributions(report["conversation"])
+                }
+                owned_fields = ROLE_FIELDS.get(role, set())
+                candidates = []
+                for candidate in report.get("research", {}).get("candidate_packets", []):
+                    key = (candidate.get("gap_id"), candidate.get("method_reference"))
+                    completion = completion_by_key.get(key, {})
+                    if role in set(completion.get("missing_roles", ROLE_ASSESSMENT_MODELS)) or set(completion.get("missing_fields", [])).intersection(owned_fields):
+                        candidates.append(candidate)
+                candidates = candidates[:3]
+                expected_candidate_pairs = [
+                    (item.get("gap_id"), item.get("method_reference"))
+                    for item in candidates if item.get("gap_id") and item.get("method_reference")
+                ]
+                gaps_by_id = {
+                    item.get("gap_id"): item for item in report.get("research", {}).get("research_gaps", [])
+                }
+                papers_by_ref = {
+                    paper.get("reference"): paper for paper in report.get("research", {}).get("papers", [])
+                }
+                refs = set()
+                for candidate in candidates:
+                    refs.add(candidate.get("source_reference"))
+                    refs.add(candidate.get("method_reference"))
+                focused = {
+                    "candidate_transfers": candidates,
+                    "required_fields_by_candidate": [
+                        {
+                            "gap_id": item.get("gap_id"),
+                            "method_reference": item.get("method_reference"),
+                            "missing_fields_for_this_role": sorted(
+                                set(completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_fields", []))
+                                .intersection(owned_fields)
+                            ),
+                            "role_contribution_missing": role in set(
+                                completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_roles", ROLE_ASSESSMENT_MODELS)
+                            ),
+                        } for item in candidates
+                    ],
+                    "source_gaps": [gaps_by_id[key] for key in dict.fromkeys(item.get("gap_id") for item in candidates) if key in gaps_by_id],
+                    "relevant_sources": [
+                        {key: paper.get(key) for key in ("reference", "title", "abstract", "full_text", "full_text_status", "url")}
+                        for ref in sorted(refs) if (paper := papers_by_ref.get(ref))
+                    ],
+                    "shared_verified_excerpts": [
+                        item for item in report.get("shared_evidence_registry", [])
+                        if item.get("reference") in refs
+                    ],
+                }
+                agent_task += (
+                    "\n\nMANDATORY TARGETED RECOVERY: Return one complete role-scoped structured "
+                    "transfer_assessment for EACH listed candidate pair. Repair only your role's missing "
+                    "fields and preserve valid earlier contributions. Use explicit INSUFFICIENT_EVIDENCE: "
+                    "or NOT_APPLICABLE: reasons where justified; never invent equations or support. Candidate data: "
+                    + json.dumps(focused, ensure_ascii=False)[:6500]
+                )
+                agent_research_context = "Assess only candidate pairs and source excerpts embedded in the mandatory recovery task."
             result = run_agent_turn(
-                client, role, task, report["conversation"],
-                models.get(role, model), agent_output_tokens, owned_tasks=owned, research_context=research_context,
-                max_repair_attempts=min(1, max(0, (max_calls - 2) - calls_used - 1)),
+                client, role, agent_task, report["conversation"],
+                models.get(role, model), agent_output_tokens, owned_tasks=owned, research_context=agent_research_context,
+                max_repair_attempts=(
+                    1 if protocol_repair_calls_used < protocol_repair_budget
+                    and calls_used + 2 <= max_calls else 0
+                ),
+                expected_candidate_pairs=expected_candidate_pairs,
             )
+            protocol_repair_calls_used += max(0, int(result.get("transport_attempts", 1) or 1) - 1)
             status = "ok"
         except Exception as exc:
             call_error = exc
@@ -378,15 +654,26 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             result["tool_calls"] = []
             result["code_patch"] = ""
             result["transfer_assessments"] = []
-        if status == "ok" and _is_repetitive_contribution(result.get("message", ""), report["conversation"]):
-            status = "error"
-            result["message"] = str(result.get("message", ""))[:1200]
-            result["quality_flags"] = ["repetitive_contribution_rejected"]
-            result["to"] = []
-            result["tasks"] = []
-            result["tool_calls"] = []
-            result["code_patch"] = ""
-            result["transfer_assessments"] = []
+        if status == "ok" and _is_repetitive_contribution(
+            result.get("message", ""), report["conversation"], role=role
+        ):
+            if result.get("transfer_assessments"):
+                # A repetitive narrative must never erase a separately validated,
+                # role-scoped scientific contribution. Keep the structured payload
+                # and replace only the low-value echo text.
+                result["quality_flags"] = list(result.get("quality_flags", [])) + ["repetitive_message_only"]
+                result["message"] = (
+                    "Structured role-scoped candidate assessments retained; "
+                    "the narrative summary was repetitive."
+                )
+            else:
+                status = "error"
+                result["message"] = str(result.get("message", ""))[:1200]
+                result["quality_flags"] = ["repetitive_contribution_rejected"]
+                result["to"] = []
+                result["tasks"] = []
+                result["tool_calls"] = []
+                result["code_patch"] = ""
 
         if status == "ok" and not str(result.get("message", "")).strip():
             status = "error"
@@ -394,6 +681,60 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             result["to"] = []
             result["tasks"] = []
             result["tool_calls"] = []
+        if status == "ok" and isinstance(task_id, str) and task_id == "transfer-assessment-recovery:all":
+            completion_by_key = {
+                (item.get("gap_id"), item.get("method_reference")): item
+                for item in merge_assessment_contributions(report["conversation"])
+            }
+            owned_fields = ROLE_FIELDS.get(role, set())
+            expected_pairs = {
+                (item.get("gap_id"), item.get("method_reference"))
+                for item in report.get("research", {}).get("candidate_packets", [])
+                if role in set(completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_roles", ROLE_ASSESSMENT_MODELS))
+                or set(completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_fields", [])).intersection(owned_fields)
+            }
+            returned_pairs = {
+                (item.get("gap_id"), item.get("method_reference"))
+                for item in result.get("transfer_assessments", []) if isinstance(item, dict)
+            }
+            if expected_pairs and not expected_pairs.issubset(returned_pairs):
+                # Preserve valid pairs returned in this recovery; unresolved ones
+                # remain visibly incomplete in the deterministic report gate.
+                result["message"] = "Targeted recovery was partial; unresolved candidate pairs remain incomplete."
+                result["quality_flags"] = ["assessment_task_not_completed"]
+                result["to"] = []
+                result["tasks"] = []
+                result["tool_calls"] = []
+        if status == "ok" and role in {"mechanism_engineer", "first_principles_engineer", "verification_engineer"}:
+            if isinstance(task_id, str) and task_id == "transfer-assessment-recovery:all":
+                completion_by_key = {
+                    (item.get("gap_id"), item.get("method_reference")): item
+                    for item in merge_assessment_contributions(report["conversation"])
+                }
+                owned_fields = ROLE_FIELDS.get(role, set())
+                required_pairs = {
+                    (item.get("gap_id"), item.get("method_reference"))
+                    for item in report.get("research", {}).get("candidate_packets", [])
+                    if role in set(completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_roles", ROLE_ASSESSMENT_MODELS))
+                    or set(completion_by_key.get((item.get("gap_id"), item.get("method_reference")), {}).get("missing_fields", [])).intersection(owned_fields)
+                }
+            else:
+                required_pairs = {
+                    (item.get("gap_id"), item.get("method_reference"))
+                    for item in report.get("research", {}).get("candidate_packets", [])
+                }
+            returned_pairs = {
+                (item.get("gap_id"), item.get("method_reference"))
+                for item in result.get("transfer_assessments", []) if isinstance(item, dict)
+            }
+            if required_pairs and not required_pairs.issubset(returned_pairs):
+                # Keep valid partial candidate contributions in the transcript so
+                # another specialist turn can repair only the missing fields.
+                result["message"] = "Partial candidate assessment retained; targeted recovery is required."
+                result["quality_flags"] = ["assessment_task_not_completed"]
+                result["to"] = []
+                result["tasks"] = []
+                result["tool_calls"] = []
         sequence = len(report["conversation"]) + 1
         tool_requests = result.get("tool_calls", []) if status == "ok" else []
         tool_requests = tool_requests[:2] if isinstance(tool_requests, list) else []
@@ -429,9 +770,46 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
             "validation_errors": result.get("contract_errors", []),
         })
 
+        # Schedule candidate-specific recovery for every missing specialist or field.
+        # A candidate cannot pass until all three independent contributions exist.
+        if role in ROLE_ASSESSMENT_MODELS:
+            candidates = report.get("research", {}).get("candidate_packets", [])
+            completion_by_key = {
+                (item.get("gap_id"), item.get("method_reference")): item
+                for item in merge_assessment_contributions(report["conversation"])
+            }
+            for candidate in candidates[:3]:
+                key = (candidate.get("gap_id"), candidate.get("method_reference"))
+                completion = completion_by_key.get(key, {})
+                missing_fields = set(completion.get("missing_fields", []))
+                missing_roles = set(completion.get("missing_roles", ROLE_ASSESSMENT_MODELS))
+                for assessor, owned_fields in ROLE_FIELDS.items():
+                    needs_recovery = assessor in missing_roles or bool(missing_fields.intersection(owned_fields))
+                    if not needs_recovery or turns_by_agent[assessor] >= 3 or assessor in queued:
+                        continue
+                    recovery_task = "transfer-assessment-recovery:all"
+                    # The verifier is the final completeness gate. Give its recovery the
+                    # next protected slot; other assessors remain FIFO to avoid starvation.
+                    if assessor == "verification_engineer":
+                        pending.appendleft((assessor, recovery_task))
+                    else:
+                        pending.append((assessor, recovery_task))
+                    queued.add(assessor)
+                    followup_roles.add(assessor)
+                    report["coordination"].setdefault("field_recovery_queue", []).append({
+                        "gap_id": key[0], "method_reference": key[1],
+                        "assessor": assessor,
+                        "missing_fields": sorted(missing_fields.intersection(owned_fields)),
+                    })
+
         # One bounded, separately budget-counted retry for malformed structured output.
-        if status == "error" and result.get("protocol_valid") is False and turns_by_agent[role] < 2 and role not in queued:
-            pending.append((role, task_id))
+        retry_turn_limit = 3 if role in ROLE_ASSESSMENT_MODELS else 2
+        if status == "error" and result.get("protocol_valid") is False and turns_by_agent[role] < retry_turn_limit and role not in queued:
+            (pending.appendleft if role == "verification_engineer" else pending.append)((role, task_id))
+            queued.add(role)
+            followup_roles.add(role)
+        if status == "error" and "assessment_task_not_completed" in result.get("quality_flags", []) and turns_by_agent[role] < retry_turn_limit and role not in queued:
+            (pending.appendleft if role == "verification_engineer" else pending.append)((role, task_id))
             queued.add(role)
             followup_roles.add(role)
 
@@ -483,8 +861,8 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
                 "protocol_valid": True,
             })
 
-        if (tool_requests or rejected_tool_calls) and role not in queued and turns_by_agent[role] < 2:
-            pending.append((role, task_id))
+        if (tool_requests or rejected_tool_calls) and role not in queued and turns_by_agent[role] < (3 if role in ROLE_ASSESSMENT_MODELS else 2):
+            (pending.appendleft if role == "verification_engineer" else pending.append)((role, task_id))
             queued.add(role)
             followup_roles.add(role)
 
@@ -502,7 +880,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
                 "verification_required": True,
             }
             report["task_board"].append(item)
-            if turns_by_agent[proposal["owner"]] < 2 and proposal["owner"] not in queued:
+            if turns_by_agent[proposal["owner"]] < (3 if proposal["owner"] in ROLE_ASSESSMENT_MODELS else 2) and proposal["owner"] not in queued:
                 pending.append((proposal["owner"], new_id))
                 queued.add(proposal["owner"])
                 followup_roles.add(proposal["owner"])
@@ -516,7 +894,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
                     queued.add(specialist)
 
         for recipient in recipients:
-            if turns_by_agent[recipient] < 2 and recipient not in queued:
+            if turns_by_agent[recipient] < (3 if recipient in ROLE_ASSESSMENT_MODELS else 2) and recipient not in queued:
                 pending.append((recipient, None))
                 queued.add(recipient)
                 followup_roles.add(recipient)
@@ -530,58 +908,20 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
         1 for item in report["task_board"] if item["verification_required"]
     )
 
-    final = {"status": "skipped"}
-    if calls_used < max_calls:
-        synthesis_model = models.get("judge", model)
-        try:
-            final = {
-                "status": "ok",
-                **run_coordinator(
-                    client, task, report["conversation"], synthesis_model,
-                    # Final synthesis receives its own compact, larger completion window.
-                    max_tokens=min(1600, max(1200, max_tokens * 2)), task_board=report["task_board"],
-                    research_context=research_context,
-                    reasoning_budget=min(512, max(128, min(1600, max(1200, max_tokens * 2)) // 4)),
-                    internet_tool_usage=report["internet_tools"],
-                ),
-                "synthesis_mode": "nvidia",
-            }
-            record_inference("integration_synthesizer", final)
-        except Exception as first_error:
-            record_inference("integration_synthesizer", error=first_error)
-            if calls_used < max_calls:
-                try:
-                    final = {
-                        "status": "ok",
-                        **run_coordinator(
-                            client, task, report["conversation"], synthesis_model,
-                            max_tokens=min(1200, max(900, max_tokens)),
-                            task_board=report["task_board"],
-                            research_context=research_context,
-                            reasoning_budget=min(384, max(128, min(1200, max(900, max_tokens)) // 4)),
-                            recovery=True, internet_tool_usage=report["internet_tools"],
-                        ),
-                        "synthesis_mode": "nvidia_recovery",
-                        "first_attempt_error": str(first_error)[:400],
-                    }
-                    record_inference("integration_synthesizer", final)
-                except Exception as second_error:
-                    record_inference("integration_synthesizer", error=second_error)
-                    final = {
-                        "status": "ok",
-                        "text": build_deterministic_synthesis(task, report["conversation"], second_error),
-                        "synthesis_mode": "evidence_preserving_fallback",
-                        "synthesis_warning": str(second_error)[:500],
-                    }
-            else:
-                final = {
-                    "status": "ok",
-                    "text": build_deterministic_synthesis(task, report["conversation"], first_error),
-                    "synthesis_mode": "evidence_preserving_fallback",
-                    "synthesis_warning": str(first_error)[:500],
-                }
-    if isinstance(final, dict) and final.get("status") == "ok":
-        final["text"] = append_verbatim_source_excerpts(final.get("text", ""), report["research"].get("papers", []))
+    # SYNTHESIS SECTION calls intentionally removed: aggregation is deterministic.
+    final = {
+        "status": "ok",
+        "text": build_deterministic_synthesis(
+            task, report["conversation"], None,
+            evidence_registry=report.get("shared_evidence_registry", []),
+            candidates=report.get("research", {}).get("cross_field_candidates", []),
+        ),
+        "synthesis_mode": "deterministic_evidence_preserving",
+        "synthesis_sections_completed": 0,
+        "synthesis_section_errors": [],
+        "synthesis_warning": "No coordinator model call was made; synthesis is deterministic to avoid truncation and fabricated consensus.",
+    }
+    final["text"] = append_verbatim_source_excerpts(final.get("text", ""), report["research"].get("papers", []))
     report["final_summary"] = final
     enforce_evidence_first_summary(report)
     report["inference_metrics"] = inference_metrics
@@ -593,6 +933,7 @@ def execute(client, task, models, max_calls=12, max_tokens=500):
         "matches": calls_used == inference_metrics["requests_attempted"],
         "hard_limit": max_calls,
     }
+    report["assessment_completion"] = merge_assessment_contributions(report["conversation"])
     report["quality_diagnostics"] = evaluate_report(report)
     report["duration_seconds"] = round(time.perf_counter() - started, 3)
     report["finished_at"] = datetime.now(timezone.utc).isoformat()

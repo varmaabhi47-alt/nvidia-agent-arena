@@ -7,6 +7,7 @@ the underlying OpenAI SDK, and closes its HTTP client.
 import asyncio
 import time
 from openai import OpenAI
+from pydantic import BaseModel
 
 
 class NvidiaPydanticClient:
@@ -18,7 +19,7 @@ class NvidiaPydanticClient:
 
     async def _chat_async(self, model: str, system: str, user: str,
                           max_tokens: int, temperature: float,
-                          reasoning_budget: int):
+                          reasoning_budget: int, output_schema=None):
         from openai import AsyncOpenAI
         from pydantic_ai import Agent
         from pydantic_ai.models.openai import OpenAIChatModel
@@ -39,7 +40,7 @@ class NvidiaPydanticClient:
                 profile=profile,
             )
             model_instance = OpenAIChatModel(model, provider=provider)
-            agent = Agent(model_instance, output_type=str, retries=0)
+            agent = Agent(model_instance, output_type=output_schema or str, retries=0)
             result = await agent.run(
                 user,
                 instructions=system,
@@ -50,7 +51,7 @@ class NvidiaPydanticClient:
                     "extra_body": {
                         "reasoning_budget": reasoning_budget,
                         **({"response_format": {"type": "json_object"}}
-                           if "Return ONLY compact valid JSON" in system else {}),
+                           if output_schema is None and "Return ONLY one valid JSON object" in system else {}),
                     },
                 },
             )
@@ -58,7 +59,7 @@ class NvidiaPydanticClient:
             response = result.response
             output = result.output
             return {
-                "text": output.strip() if isinstance(output, str) else "",
+                "text": (output.model_dump_json() if isinstance(output, BaseModel) else output.strip()) if isinstance(output, (str, BaseModel)) else "",
                 "model": model,
                 "finish_reason": getattr(response, "finish_reason", None),
                 "refusal": None,
@@ -72,14 +73,14 @@ class NvidiaPydanticClient:
             await sdk_client.close()
 
     def chat(self, model: str, system: str, user: str, max_tokens: int = 1800,
-             temperature: float = 0.25, reasoning_budget: int | None = None):
+             temperature: float = 0.25, reasoning_budget: int | None = None, output_schema=None):
         """Make exactly one PydanticAI run; orchestration owns any retry policy."""
         if reasoning_budget is None:
             reasoning_budget = min(384, max(128, max_tokens // 4))
         reasoning_budget = max(0, min(int(reasoning_budget), max(0, max_tokens - 256)))
         started = time.perf_counter()
         result = asyncio.run(self._chat_async(
-            model, system, user, max_tokens, temperature, reasoning_budget
+            model, system, user, max_tokens, temperature, reasoning_budget, output_schema
         ))
         result["latency_seconds"] = round(time.perf_counter() - started, 3)
         result["attempts"] = [{

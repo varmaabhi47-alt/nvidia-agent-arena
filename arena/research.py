@@ -14,25 +14,53 @@ from pypdf import PdfReader
 
 USER_AGENT = "NVIDIA-Agent-Arena/0.1 (public research discovery)"
 STOP = {
-    "about", "after", "again", "also", "and", "any", "are", "build", "could",
-    "design", "does", "find", "from", "give", "help", "into", "make", "need",
-    "our", "paper", "papers", "please", "research", "should", "that", "their",
-    "them", "then", "there", "these", "this", "those", "using", "what", "when",
-    "where", "which", "with", "would", "your", "agent", "agents", "system",
-    "investigate", "difficult", "problem", "identify", "leads", "challenge",
-    "assumptions", "propose", "falsifiable", "tests", "test", "ideas", "solutions",
-    "candidate", "candidates", "relevant", "initial", "first", "concrete", "specific",
-    "explore", "understand", "analyze", "analysis", "possible", "approach", "approaches",
-    "design", "make", "find", "give", "help", "research", "papers", "paper", "please",
+    "about", "above", "after", "again", "also", "although", "among", "and", "any",
+    "are", "around", "because", "been", "before", "being", "between", "both", "build",
+    "but", "can", "complete", "concrete", "could", "full", "first-principles", "design", "did", "does", "doing",
+    "discover", "discovery", "cross-field", "field", "fields", "find", "first", "for", "from", "give",
+    "help", "however", "identify", "ideas", "independent", "initial", "into", "make",
+    "mechanism", "mechanisms", "mission", "need", "our", "paper", "papers", "perform",
+    "please", "possible", "principle", "principles", "problem", "propose", "relevant",
+    "require", "required", "requires", "research", "scientific", "should", "specific",
+    "system", "systems", "that", "their", "them", "then", "there", "these", "this",
+    "those", "verification", "assessment", "assessments", "using", "what", "when",
+    "where", "which", "with", "would", "your", "agent", "agents", "investigate",
+    "difficult", "leads", "challenge", "assumptions", "falsifiable", "tests", "test",
+    "solutions", "candidate", "candidates", "explore", "understand", "analyze",
+    "analysis", "approach", "approaches", "the", "a", "an", "of", "to", "in", "on",
+    "by", "as", "at", "or", "not", "no", "is", "it", "its", "was", "were", "be",
+    "has", "have", "had", "do", "if", "than", "such", "other", "more",
 }
 
 def _get(url, timeout=12, max_bytes=2_000_000):
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json, application/atom+xml"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        data = response.read(max_bytes + 1)
-    if len(data) > max_bytes:
-        raise ValueError("response exceeded size limit")
-    return data
+    """Bounded retry for transient throttling, server errors and network failures."""
+    request = urllib.request.Request(
+        url, headers={"User-Agent": USER_AGENT, "Accept": "application/json, application/atom+xml"}
+    )
+    last_error = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                data = response.read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise ValueError("response exceeded size limit")
+            return data
+        except urllib.error.HTTPError as exc:
+            last_error = exc
+            if exc.code not in (408, 425, 429, 500, 502, 503, 504) or attempt == 2:
+                raise
+            retry_after = exc.headers.get("Retry-After", "") if exc.headers else ""
+            try:
+                delay = min(2.0, max(0.25, float(retry_after)))
+            except (TypeError, ValueError):
+                delay = 0.25 * (2 ** attempt)
+            time.sleep(delay)
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_error = exc
+            if attempt == 2:
+                raise
+            time.sleep(0.2 * (2 ** attempt))
+    raise last_error
 
 def _abstract_from_inverted_index(index):
     if not isinstance(index, dict):
@@ -78,7 +106,7 @@ def deduplicate_papers(papers):
             unique.append(paper)
             continue
         current = unique[positions[key]]
-        for field in ("doi", "url", "abstract", "authors", "year"):
+        for field in ("doi", "url", "abstract", "authors", "year", "open_access_pdf_url", "pdf_url"):
             if not current.get(field) and paper.get(field):
                 current[field] = paper[field]
         current["sources"] = list(dict.fromkeys(
@@ -89,113 +117,238 @@ def deduplicate_papers(papers):
     return unique
 
 
-def search_papers(task, per_source=5):
-    """Return up to per_source records from each public source; failures are non-fatal."""
-    query = _clean(task, 220)
-    terms = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", query.lower()) if w not in STOP]
-    if not query or len(set(terms)) < 2:
-        return {"papers": [], "errors": ["No sufficiently specific domain terms were found; generic missions are skipped to avoid irrelevant paper matches."], "query_terms": terms}
+_QUERY_STOP = STOP | {
+    "whether", "techniques", "combined", "combine", "practical", "architecture",
+    "make", "long-running", "reliably", "recoverable", "crashes", "interruptions",
+    "partial", "failures", "without", "losing", "successful", "results", "corrupting",
+    "shared", "state", "exact", "last", "completed", "action", "mission", "research",
+    "question", "investigate", "investigation", "required", "deliverables", "priority",
+    "over", "number", "papers", "agents", "involved", "core", "can", "such", "using",
+    "allow", "allows", "system", "systems", "agent", "agents", "autonomous",
+}
 
-    papers, errors = [], []
-    # OpenAlex public API. Abstracts are reconstructed from its inverted index.
-    try:
-        url = "https://api.openalex.org/works?" + urllib.parse.urlencode({
-            "search": " ".join(terms[:10]),
-            "per-page": min(max(int(per_source), 1), 5),
-            "select": "id,doi,title,publication_year,authorships,abstract_inverted_index,primary_location,best_oa_location,cited_by_api_url",
-        })
-        payload = json.loads(_get(url).decode("utf-8"))
+def build_research_query(task):
+    """Extract the user's technical question and discard mission/output boilerplate."""
+    raw = str(task or "").strip()
+    if not raw:
+        return ""
+
+    # Prefer explicit question/goal sections when present, but also handle plain tasks.
+    section_patterns = [
+        r"(?is)(?:core research question|research question|technical question)\s*[:\n-]+(.*?)(?=\n\s*(?:required investigation|required deliverables|acceptance rule|constraints|output format|priority)\b|$)",
+        r"(?is)(?:mission objective|objective|problem statement)\s*[:\n-]+(.*?)(?=\n\s*(?:required investigation|required deliverables|acceptance rule|constraints|output format|priority)\b|$)",
+    ]
+    value = raw
+    for pattern in section_patterns:
+        match = re.search(pattern, raw)
+        if match and len(match.group(1).strip()) >= 20:
+            value = match.group(1).strip()
+            break
+
+    # If the prompt is a generated mission wrapper, remove its headers and boilerplate
+    # rather than accidentally harvesting terms from acceptance criteria.
+    value = re.sub(r"(?im)^\s*(?:NVIDIA Agent Arena|Research Mission|Mission|Task|User request)\s*[:#-].*$", " ", value)
+    value = re.sub(r"(?is)\b(?:required investigation|required deliverables|acceptance rule|acceptance criteria|output format|success criteria|constraints)\b.*$", " ", value)
+    value = re.sub(r"(?im)^\s*(?:[-*•]|\d+[.)])\s*", " ", value)
+    value = re.sub(r"https?://\S+", " ", value)
+    value = re.sub(r"[^A-Za-z0-9+./# -]", " ", value)
+    value = re.sub(r"\s+", " ", value).strip().lower()
+
+    stop = _QUERY_STOP | {
+        "combine", "combining", "improve", "improving", "build", "building", "create",
+        "creating", "develop", "developing", "investigate", "investigating", "research",
+        "question", "mission", "objective", "goal", "please", "want", "need", "using",
+        "method", "methods", "approach", "approaches", "technique", "techniques",
+        "system", "systems", "agent", "agents", "autonomous", "reliable", "reliability",
+    }
+    # Preserve meaningful multiword concepts as phrases before tokenizing.
+    phrase_map = {
+        "event sourcing": "event-sourcing",
+        "task queue": "task-queue",
+        "task queues": "task-queues",
+        "fencing token": "fencing-tokens",
+        "fencing tokens": "fencing-tokens",
+        "lease expiry": "lease-expiry",
+        "lease expiration": "lease-expiry",
+        "crash recovery": "crash-recovery",
+        "multi agent": "multi-agent",
+        "fault tolerance": "fault-tolerance",
+        "distributed systems": "distributed-systems",
+    }
+    for phrase, canonical in phrase_map.items():
+        value = re.sub(r"\b" + re.escape(phrase) + r"\b", canonical, value)
+    tokens = []
+    for token in re.findall(r"[a-z][a-z0-9-]{2,}", value):
+        if token not in stop and token not in tokens:
+            tokens.append(token)
+    # If a section extractor yielded too little, retry from the raw task after
+    # stripping known wrappers. This is a deterministic fallback, not a generic query.
+    if len(tokens) < 2 and value != raw.lower():
+        fallback = re.sub(r"(?is)^(?:.*?)(?:mission:|task:|user request:)", " ", raw)
+        fallback = re.sub(r"(?is)(?:required investigation|deliverables|acceptance criteria|output format).*", " ", fallback)
+        tokens = [t for t in re.findall(r"[a-z][a-z0-9-]{2,}", fallback.lower())
+                  if t not in stop and t not in tokens]
+    # Stable priority ordering for technical concepts actually present in the task.
+    priority = (
+        "multi-agent", "distributed", "event-sourcing", "durable", "task-queues",
+        "lease-expiry", "leases", "fencing-tokens", "fencing", "idempotency",
+        "crash-recovery", "fault-tolerance", "orchestration", "recovery",
+    )
+    ordered = [term for term in priority if term in tokens]
+    ordered.extend(term for term in tokens if term not in ordered)
+    return " ".join(ordered[:16])[:220]
+
+def search_papers(task, per_source=5):
+    """Search four independent scholarly indexes with bounded retries and query fallbacks."""
+    query = _clean(build_research_query(task), 220)
+    raw_terms = re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", query.lower())
+    # Expand hyphenated query terms to the same tokens used for paper titles/abstracts.
+    terms = list(dict.fromkeys(
+        token for term in raw_terms for token in _tokens(term)
+        if token not in _QUERY_STOP
+    ))
+    if not query or not terms:
+        return {"papers": [], "errors": ["No usable technical search terms were extracted."],
+                "query_terms": terms, "search_attempts": []}
+
+    limit = min(max(int(per_source), 1), 5)
+    # Fallback query keeps the strongest domain concepts and drops lower-value tail terms.
+    variants = [query]
+    compact = " ".join(terms[:6])
+    if compact and compact != query:
+        variants.append(compact)
+    if len(terms) > 3:
+        variants.append(" ".join(terms[:3]))
+    variants = list(dict.fromkeys(variants))
+    papers, errors, attempts = [], [], []
+
+    def record_error(source, variant, exc):
+        errors.append(source + " [" + variant[:70] + "]: " + type(exc).__name__ + ": " + _clean(exc, 140))
+
+    def openalex_records(payload):
+        records = []
         for item in payload.get("results", []):
             authors = [a.get("author", {}).get("display_name", "") for a in item.get("authorships", [])[:4]]
             location = item.get("primary_location") or {}
-            source = (location.get("landing_page_url") or item.get("doi") or item.get("id") or "")
-            papers.append({
+            records.append({
                 "source": "OpenAlex", "title": _clean(item.get("title"), 300),
                 "year": item.get("publication_year"), "authors": authors,
                 "abstract": _clean(_abstract_from_inverted_index(item.get("abstract_inverted_index")), 1800),
-                "url": source, "doi": item.get("doi"),
+                "url": location.get("landing_page_url") or item.get("doi") or item.get("id") or "",
+                "doi": item.get("doi"),
                 "open_access_pdf_url": ((item.get("best_oa_location") or {}).get("pdf_url") or ""),
                 "openalex_id": item.get("id"), "cited_by_api_url": item.get("cited_by_api_url") or "",
             })
-    except Exception as exc:
-        errors.append("OpenAlex: " + type(exc).__name__ + ": " + _clean(exc, 180))
+        return records
 
-
-    # Independent Crossref index broadens recall beyond OpenAlex and arXiv.
-    try:
-        url = "https://api.crossref.org/works?" + urllib.parse.urlencode({
-            "query.bibliographic": query, "rows": min(max(int(per_source), 1), 5),
-            "select": "DOI,title,author,published,URL,abstract,link",
-        })
-        payload = json.loads(_get(url).decode("utf-8"))
+    def crossref_records(payload):
+        records = []
         for item in payload.get("message", {}).get("items", []):
             dates = (item.get("published", {}).get("date-parts") or [[]])[0]
-            papers.append({
+            records.append({
                 "source": "Crossref", "title": _clean((item.get("title") or [""])[0], 300),
                 "year": dates[0] if dates else None,
-                "authors": [(a.get("given", "") + " " + a.get("family", "")).strip() for a in item.get("author", [])[:4]],
+                "authors": [(a.get("given", "") + " " + a.get("family", "")).strip()
+                            for a in item.get("author", [])[:4]],
                 "abstract": _clean(re.sub(r"<[^>]+>", " ", item.get("abstract", "")), 1800),
                 "url": item.get("URL", ""), "doi": item.get("DOI", ""),
+                "open_access_pdf_url": next((link.get("URL", "") for link in item.get("link", [])
+                    if isinstance(link, dict) and "pdf" in str(link.get("content-type", "")).lower()), ""),
             })
-    except Exception as exc:
-        errors.append("Crossref: " + type(exc).__name__ + ": " + _clean(exc, 180))
+        return records
 
-    # Semantic Scholar is an independent corpus; unauthenticated limits are handled as partial failure.
-    try:
-        url = "https://api.semanticscholar.org/graph/v1/paper/search?" + urllib.parse.urlencode({
-            "query": query, "limit": min(max(int(per_source), 1), 5),
-            "fields": "title,authors,year,abstract,externalIds,url,openAccessPdf,citationCount",
-        })
-        payload = json.loads(_get(url, timeout=18).decode("utf-8"))
+    def semantic_records(payload):
+        records = []
         for item in payload.get("data", []):
-            oa = item.get("openAccessPdf") or {}
-            ids = item.get("externalIds") or {}
-            papers.append({
+            oa, ids = item.get("openAccessPdf") or {}, item.get("externalIds") or {}
+            records.append({
                 "source": "Semantic Scholar", "title": _clean(item.get("title"), 300),
                 "year": item.get("year"), "authors": [a.get("name", "") for a in item.get("authors", [])[:4]],
                 "abstract": _clean(item.get("abstract"), 1800), "url": item.get("url", ""),
                 "doi": ids.get("DOI", ""), "open_access_pdf_url": oa.get("url", ""),
                 "citation_count": item.get("citationCount"),
             })
-    except Exception as exc:
-        errors.append("Semantic Scholar: " + type(exc).__name__ + ": " + _clean(exc, 180))
+        return records
 
-    # arXiv Atom API. Start precise, then relax only when the strict query is empty.
-    # This avoids silently returning zero papers for multi-concept tasks while keeping
-    # the fallback bounded to one additional public request.
+    providers = [
+        ("OpenAlex", lambda q: "https://api.openalex.org/works?" + urllib.parse.urlencode({
+            "search": q, "per-page": limit,
+            "select": "id,doi,title,publication_year,authorships,abstract_inverted_index,primary_location,best_oa_location,cited_by_api_url",
+        }), openalex_records, "results"),
+        ("Crossref", lambda q: "https://api.crossref.org/works?" + urllib.parse.urlencode({
+            "query.bibliographic": q, "rows": limit,
+            "select": "DOI,title,author,published,URL,abstract,link",
+        }), crossref_records, "message.items"),
+        ("Semantic Scholar", lambda q: "https://api.semanticscholar.org/graph/v1/paper/search?" + urllib.parse.urlencode({
+            "query": q, "limit": limit,
+            "fields": "title,authors,year,abstract,externalIds,url,openAccessPdf,citationCount",
+        }), semantic_records, "data"),
+    ]
+    for name, make_url, normalize, _ in providers:
+        provider_records = []
+        for variant_index, variant in enumerate(variants):
+            try:
+                payload = json.loads(_get(make_url(variant), timeout=18).decode("utf-8"))
+                records = normalize(payload)
+                attempts.append({"source": name, "query": variant, "result_count": len(records), "status": "ok"})
+                provider_records.extend(records)
+                query_words = set(terms)
+                relevant_records = [
+                    item for item in records
+                    if len(query_words & set(_tokens(
+                        str(item.get("title", "")) + " " + str(item.get("abstract", ""))
+                    ))) >= 2
+                ]
+                # A successful HTTP response with irrelevant hits still gets one focused fallback.
+                if relevant_records:
+                    break
+            except Exception as exc:
+                record_error(name, variant, exc)
+                attempts.append({"source": name, "query": variant, "status": "error",
+                                 "error": type(exc).__name__ + ": " + _clean(exc, 120)})
+                # A different query cannot cure throttling or transport failure; stop
+                # retrying this provider and fall through to the next independent index.
+                break
+        papers.extend(provider_records)
+
+    # arXiv supports fielded Atom queries. Use phrase-preserving terms, then a short OR fallback.
     arxiv_attempts = []
-    try:
-        ns = {"a": "http://www.w3.org/2005/Atom"}
-        query_variants = [
-            ("strict_all_terms", " AND ".join("all:" + t for t in terms[:6])),
-            ("relaxed_any_terms", " OR ".join("all:" + t for t in terms[:4])),
-        ]
-        entries = []
-        for query_kind, arxiv_query in query_variants:
+    ns = {"a": "http://www.w3.org/2005/Atom"}
+    arxiv_variants = [
+        ("focused_all", " AND ".join("all:" + t for t in terms[:4])),
+        ("focused_any", " OR ".join("all:" + t for t in terms[:5])),
+        ("short_any", " OR ".join("all:" + t for t in terms[:3])),
+    ]
+    for strategy, arxiv_query in arxiv_variants:
+        try:
             url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({
-                "search_query": arxiv_query, "start": 0, "max_results": min(max(int(per_source), 1), 5),
+                "search_query": arxiv_query, "start": 0, "max_results": limit,
                 "sortBy": "relevance", "sortOrder": "descending",
             })
             root = ET.fromstring(_get(url).decode("utf-8"))
             entries = root.findall("a:entry", ns)
-            arxiv_attempts.append({"strategy": query_kind, "query": arxiv_query, "result_count": len(entries)})
+            arxiv_attempts.append({"strategy": strategy, "query": arxiv_query, "result_count": len(entries)})
+            for entry in entries:
+                link = next((x.attrib.get("href", "") for x in entry.findall("a:link", ns)
+                             if x.attrib.get("rel") == "alternate"), "")
+                authors = [_clean(x.findtext("a:name", default="", namespaces=ns), 100)
+                           for x in entry.findall("a:author", ns)[:4]]
+                papers.append({
+                    "source": "arXiv", "title": _clean(entry.findtext("a:title", default="", namespaces=ns), 300),
+                    "year": _clean(entry.findtext("a:published", default="", namespaces=ns), 4),
+                    "authors": authors,
+                    "abstract": _clean(entry.findtext("a:summary", default="", namespaces=ns), 1800),
+                    "url": link, "doi": _clean(entry.findtext("{http://arxiv.org/schemas/atom}doi", default=""), 180),
+                })
             if entries:
                 break
-        for entry in entries:
-            link = next((x.attrib.get("href", "") for x in entry.findall("a:link", ns)
-                         if x.attrib.get("rel") == "alternate"), "")
-            authors = [_clean(x.findtext("a:name", default="", namespaces=ns), 100)
-                       for x in entry.findall("a:author", ns)[:4]]
-            papers.append({
-                "source": "arXiv", "title": _clean(entry.findtext("a:title", default="", namespaces=ns), 300),
-                "year": _clean(entry.findtext("a:published", default="", namespaces=ns), 4),
-                "authors": authors,
-                "abstract": _clean(entry.findtext("a:summary", default="", namespaces=ns), 1800),
-                "url": link, "doi": _clean(entry.findtext("{http://arxiv.org/schemas/atom}doi", default=""), 180),
-            })
-    except Exception as exc:
-        errors.append("arXiv: " + type(exc).__name__ + ": " + _clean(exc, 180))
-        arxiv_attempts.append({"strategy": "failed", "error": type(exc).__name__ + ": " + _clean(exc, 120)})
+        except Exception as exc:
+            record_error("arXiv", strategy, exc)
+            arxiv_attempts.append({"strategy": strategy, "status": "error",
+                                   "error": type(exc).__name__ + ": " + _clean(exc, 120)})
+            # A transport/server error is not query-specific; stop this index and
+            # preserve the remaining provider budget for other scholarly sources.
+            break
 
     unique = deduplicate_papers(papers)
     query_terms = set(terms)
@@ -204,19 +357,22 @@ def search_papers(task, per_source=5):
         title_terms = set(_tokens(paper.get("title", "")))
         abstract_terms = set(_tokens(paper.get("abstract", "")))
         overlap = query_terms & (title_terms | abstract_terms)
-        if len(overlap) < min(2, len(query_terms)):
+        title_overlap = query_terms & title_terms
+        abstract_overlap = query_terms & abstract_terms
+        # Require two independent topic terms, but do not demand an extra
+        # abstract-only match when a title already establishes relevance.
+        minimum_overlap = max(1, min(3, int(len(query_terms) * 0.15 + 0.999)))
+        if len(overlap) < minimum_overlap or (
+            not title_overlap and len(abstract_overlap) < minimum_overlap
+        ):
             rejected_irrelevant += 1
             continue
-        title_overlap = query_terms & title_terms
         score = len(overlap) / max(1, len(query_terms)) + 0.2 * len(title_overlap) / max(1, len(query_terms))
         paper["search_relevance_score"] = round(score, 4)
         paper["search_relevance_terms"] = sorted(overlap)
         ranked.append(paper)
     ranked.sort(key=lambda paper: (-paper.get("search_relevance_score", 0), paper.get("title", "").casefold()))
-    # Greedy field balancing: at most three papers per confidently inferred field
-    # while enough alternatives exist; unknown/ambiguous papers remain eligible.
-    balanced, field_counts = [], {}
-    deferred = []
+    balanced, field_counts, deferred = [], {}, []
     for paper in ranked:
         field = infer_research_field(paper).get("field", "unknown")
         if field != "unknown" and field_counts.get(field, 0) >= 3:
@@ -230,14 +386,11 @@ def search_papers(task, per_source=5):
     if len(balanced) < 10:
         balanced.extend(deferred[:10 - len(balanced)])
     return {
-        "papers": balanced[:10],
-        "errors": errors,
-        "query_terms": terms[:10],
+        "papers": balanced[:10], "errors": errors, "query_terms": terms[:16],
+        "search_attempts": attempts, "arxiv_search_attempts": arxiv_attempts,
         "rejected_irrelevant_results": rejected_irrelevant,
-        "relevance_filter": "minimum_two_query_term_overlap",
-        "arxiv_search_attempts": arxiv_attempts,
+        "relevance_filter": "minimum_two_to_four_query_term_overlap_plus_title_or_stronger_abstract_match",
     }
-
 
 def normalize_open_access_url(value):
     """Repair common scholarly URL defects without weakening host/path checks."""
@@ -267,7 +420,7 @@ def normalize_open_access_url(value):
     return urllib.parse.urlunsplit(parsed._replace(fragment=""))
 
 
-def fetch_open_access_full_text(papers, max_papers=5, max_bytes=4000000, max_pages=12, max_chars=18000):
+def fetch_open_access_full_text(papers, max_papers=5, max_bytes=12000000, max_pages=120, max_chars=120000):
     """Fetch legal OA full text from multiple public scholarly hosts with bounded retries."""
     results = []
     for paper in (papers or [])[:max(0, min(int(max_papers), 5))]:
@@ -276,6 +429,9 @@ def fetch_open_access_full_text(papers, max_papers=5, max_bytes=4000000, max_pag
             paper.get("open_access_pdf_url", ""),
             paper.get("pdf_url", ""),
         ]
+        for location in (paper.get("oa_locations") or []) + (paper.get("locations") or []):
+            if isinstance(location, dict):
+                raw_urls.extend([location.get("pdf_url", ""), location.get("landing_page_url", "")])
         paper_url = str(paper.get("url") or "")
         if re.search(r"(?i)\.pdf(?:$|[?#])", paper_url):
             raw_urls.append(paper_url)
@@ -287,7 +443,7 @@ def fetch_open_access_full_text(papers, max_papers=5, max_bytes=4000000, max_pag
                 "https://arxiv.org/pdf/" + paper_id + ".pdf",
             ])
         urls = list(dict.fromkeys(normalize_open_access_url(url) for url in raw_urls))
-        urls = [url for url in urls if url][:5]
+        urls = [url for url in urls if url and re.search(r"(?i)(?:\.pdf(?:$|[?#])|/files/[^/?#]+)", url)][:8]
         if not urls:
             results.append({"reference": ref, "status": "not_available", "attempted_urls": []})
             continue
@@ -316,13 +472,34 @@ def fetch_open_access_full_text(papers, max_papers=5, max_bytes=4000000, max_pag
                     if not payload.startswith(b"%PDF") and "pdf" not in content_type:
                         raise ValueError("URL did not return a PDF")
                     reader = PdfReader(io.BytesIO(payload), strict=False)
-                    pages = reader.pages[:max_pages]
-                    extracted = _clean("\\n".join((page.extract_text() or "") for page in pages), max_chars)
+                    page_count = min(len(reader.pages), max_pages)
+                    page_text = []
+                    for page_index in range(page_count):
+                        try:
+                            page_text.append(reader.pages[page_index].extract_text() or "")
+                        except Exception:
+                            page_text.append("")
+                    # Prefer the front matter plus pages that explicitly identify
+                    # limitations/future work; these sections commonly occur late.
+                    priority_pages = list(range(min(6, len(page_text))))
+                    for page_index, page in enumerate(page_text):
+                        if re.search(r"(?i)\b(?:limitations?|future work|future research|discussion|conclusion)\b", page):
+                            priority_pages.append(page_index)
+                    selected_pages = []
+                    seen_pages = set()
+                    for page_index in priority_pages:
+                        if page_index in seen_pages:
+                            continue
+                        seen_pages.add(page_index)
+                        selected_pages.append(page_text[page_index])
+                        if sum(len(part) for part in selected_pages) >= max_chars:
+                            break
+                    extracted = _clean("\n".join(selected_pages), max_chars)
                     if len(extracted) < 250:
                         raise ValueError("Insufficient extractable text")
                     record = {
                         "reference": ref, "status": "fetched", "source_url": final_url,
-                        "pages_read": len(pages), "text": extracted,
+                        "pages_read": len(page_text), "document_pages": len(reader.pages), "text": extracted,
                         "evidence_level": "open_access_full_text",
                         "truncated": len(extracted) >= max_chars,
                         "attempted_urls": attempted,
@@ -366,8 +543,10 @@ def expand_openalex_citation_graph(papers, per_paper=4, max_seed_papers=3):
 
 
 def _tokens(text):
+    # Split hyphenated concepts consistently: query "crash-recovery" must
+    # overlap with an abstract that writes "crash recovery".
     return [
-        token for token in re.findall(r"[a-z][a-z0-9-]{2,}", str(text or "").lower())
+        token for token in re.findall(r"[a-z][a-z0-9]{2,}", str(text or "").lower())
         if token not in STOP
     ]
 
@@ -413,10 +592,13 @@ def retrieve_abstract_passages(task, papers, per_paper=3):
 
 _GAP_MARKERS = (
     "limitation", "limitations", "future work", "further work", "remains unclear",
-    "remain unclear", "remains challenging", "remains a challenge", "open problem",
-    "not address", "does not address", "do not address", "cannot", "unable to",
-    "lack of", "limited by", "we leave", "left for future", "requires further",
-    "need to", "needs to", "however", "although", "despite",
+    "remain unclear", "remains an open", "remains challenging", "remains a challenge",
+    "open problem", "not address",
+    "does not address", "do not address", "not addressed", "cannot address",
+    "unable to", "lack of", "limited by", "we leave", "left for future",
+    "requires further", "needs further", "not been studied", "not previously",
+    "not been previously", "prohibitively expensive", "prohibitively costly",
+    "infeasible", "prohibitive cost", "without claiming generalization", "not evaluated across", "not tested across", "not validated across", "has not been validated", "have not been validated", "future validation", "remains untested", "not yet evaluated", "not yet tested", "without claiming generalization", "does not establish generalizability", "not established across", "has not been demonstrated across", "limited to a single",
 )
 _GAP_STOP = STOP | {
     "however", "although", "despite", "future", "work", "limitation", "limitations",
@@ -426,37 +608,34 @@ _GAP_STOP = STOP | {
 
 
 def extract_research_gaps(papers, max_gaps=3):
-    """Extract explicit abstract-level limitation sentences without model calls."""
+    """Extract explicit limitations from fetched full text, falling back to abstracts."""
     gaps, seen = [], set()
     for paper_index, paper in enumerate(papers or [], 1):
+        full_text = _clean(paper.get("full_text", ""), 120000)
         abstract = _clean(paper.get("abstract", ""), 1800)
-        for sentence in re.split(r"(?<=[.!?])\s+", abstract):
+        source_text = full_text or abstract
+        evidence_level = "open_access_full_text" if full_text else "abstract_only"
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", source_text):
+            sentence = _clean(sentence, 700)
             lowered = sentence.lower()
             if not any(marker in lowered for marker in _GAP_MARKERS):
                 continue
-            terms = [token for token in re.findall(r"[a-z][a-z0-9-]{2,}", lowered)
-                     if token not in _GAP_STOP]
-            if len(set(terms)) < 3:
+            if any(term in lowered for term in ("license applies", "copyright", "repository", "contact the authors")):
+                continue
+            terms = [token for token in re.findall(r"[a-z][a-z0-9-]{2,}", lowered) if token not in _GAP_STOP]
+            if len(set(terms)) < 4:
                 continue
             key = re.sub(r"[^a-z0-9]+", " ", lowered).strip()
             if key in seen:
                 continue
             seen.add(key)
-            gap_id = f"G{len(gaps) + 1}"
-            query_terms = list(dict.fromkeys(terms))[:10]
-            gaps.append({
-                "gap_id": gap_id,
-                "source_reference": f"R{paper_index}",
-                "source_title": _clean(paper.get("title"), 200),
-                "statement": _clean(sentence, 600),
-                "query": "methods addressing " + " ".join(query_terms),
-                "evidence_level": "abstract_only",
-                "status": "candidate_gap_not_validated",
-            })
+            gaps.append({"gap_id": f"G{len(gaps)+1}", "source_reference": paper.get("reference") or f"R{paper_index}",
+                         "source_title": _clean(paper.get("title"), 200), "statement": sentence,
+                         "query": " ".join(list(dict.fromkeys(terms))[:10]), "evidence_level": evidence_level,
+                         "status": "candidate_gap_not_validated"})
             if len(gaps) >= max(1, min(int(max_gaps), 5)):
                 return gaps
     return gaps
-
 
 def rank_gap_method_candidates(gap, papers, top_k=3):
     """Rank follow-up abstracts against one gap using deterministic token overlap."""
@@ -503,7 +682,7 @@ def search_gap_followups(gaps, per_source=2, max_gaps=3):
 
 def format_gap_research_context(gaps, links):
     if not gaps:
-        return "No explicit abstract-level research gaps were detected; no gap follow-up searches were run."
+        return "No explicit research gaps were detected in the available abstract/full-text evidence; no gap follow-up searches were run."
     lines = ["## Gap-driven follow-up research", "These are abstract-derived candidates, not validated limitations or proven solutions."]
     for gap in gaps:
         lines.extend([

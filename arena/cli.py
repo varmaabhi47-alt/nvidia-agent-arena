@@ -20,8 +20,9 @@ def main():
     commands.add_parser("selftest")
     commands.add_parser("models")
     run = commands.add_parser("run")
-    run.add_argument("task")
-    run.add_argument("--max-calls", type=int, choices=(6, 10, 12, 16), default=12)
+    run.add_argument("task", nargs="?", help="Mission text (or use --task-file for large prompts)")
+    run.add_argument("--task-file", help="Read mission text from a UTF-8 file to avoid shell argument-size limits")
+    run.add_argument("--max-calls", type=int, choices=(6, 10, 12, 16, 20), default=16)
     run.add_argument("--max-tokens", type=int, default=500)
     run.add_argument("--auto-model", action="store_true", help="Use the default NVIDIA model or ARENA_MODEL override without a discovery request")
     run.add_argument("--client-backend", choices=("openai", "pydantic_ai"),
@@ -56,8 +57,14 @@ def main():
     elif not all(cfg.models.get(role) for role in ROLES) or not cfg.models.get("judge"):
         sys.exit("Set all AGENT_MODEL_* values or use --auto-model.")
 
+    if bool(args.task) == bool(args.task_file):
+        parser.error("provide exactly one of TASK or --task-file")
+    task = args.task
+    if args.task_file:
+        with open(args.task_file, "r", encoding="utf-8") as handle:
+            task = handle.read()
     from .engine import execute
-    report = execute(client, args.task, cfg.models, args.max_calls, args.max_tokens)
+    report = execute(client, task, cfg.models, args.max_calls, args.max_tokens)
     print("\n=== LIVE RESEARCH TEAM CONVERSATION ===\n")
     for message in report["conversation"]:
         print(f"\n--- MESSAGE {message['sequence']} | {message['from'].upper()} -> {message['to']} [{message['status']}] ---\n")
