@@ -2,6 +2,7 @@
 
 No API key is required. Search failures are recorded and never block a mission.
 """
+import io
 import json
 import re
 import time
@@ -9,6 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from pypdf import PdfReader
 
 USER_AGENT = "NVIDIA-Agent-Arena/0.1 (public research discovery)"
 STOP = {
@@ -66,6 +68,47 @@ def _abstract_from_inverted_index(index):
 def _clean(text, limit):
     return re.sub(r"\s+", " ", str(text or "")).strip()[:limit]
 
+def canonical_paper_key(paper):
+    """Stable identity across DOI URLs, versioned arXiv URLs and title-only records."""
+    doi = str(paper.get("doi") or "").strip().lower()
+    doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi)
+    doi = re.sub(r"^doi:\s*", "", doi)
+    doi = doi.rstrip(" .;,)")
+    if doi:
+        return "doi:" + doi
+    url = str(paper.get("url") or "")
+    match = re.search(r"arxiv\.org/(?:abs|pdf)/([0-9]{4}\.[0-9]{4,5})(?:v[0-9]+)?", url, re.I)
+    if match:
+        return "arxiv:" + match.group(1)
+    title = re.sub(r"[^a-z0-9]+", " ", str(paper.get("title") or "").casefold()).strip()
+    return "title:" + title if title else ""
+
+
+def deduplicate_papers(papers):
+    """Merge duplicate records while retaining source attribution and richer metadata."""
+    unique, positions = [], {}
+    for incoming in papers or []:
+        paper = dict(incoming)
+        key = canonical_paper_key(paper)
+        if not key or not paper.get("title"):
+            continue
+        if key not in positions:
+            paper["sources"] = list(dict.fromkeys(paper.get("sources", [paper.get("source")] if paper.get("source") else [])))
+            positions[key] = len(unique)
+            unique.append(paper)
+            continue
+        current = unique[positions[key]]
+        for field in ("doi", "url", "abstract", "authors", "year"):
+            if not current.get(field) and paper.get(field):
+                current[field] = paper[field]
+        current["sources"] = list(dict.fromkeys(
+            list(current.get("sources", [])) + list(paper.get("sources", [paper.get("source")] if paper.get("source") else []))
+        ))
+        if len(str(paper.get("abstract") or "")) > len(str(current.get("abstract") or "")):
+            current["abstract"] = paper["abstract"]
+    return unique
+
+
 def search_papers(task, per_source=5):
     """Return up to per_source records from each public source; failures are non-fatal."""
     query = _clean(task, 220)
@@ -79,7 +122,7 @@ def search_papers(task, per_source=5):
         url = "https://api.openalex.org/works?" + urllib.parse.urlencode({
             "search": " ".join(terms[:10]),
             "per-page": min(max(int(per_source), 1), 5),
-            "select": "id,doi,title,publication_year,authorships,abstract_inverted_index,primary_location",
+            "select": "id,doi,title,publication_year,authorships,abstract_inverted_index,primary_location,best_oa_location,cited_by_api_url",
         })
         payload = json.loads(_get(url).decode("utf-8"))
         for item in payload.get("results", []):
@@ -90,21 +133,75 @@ def search_papers(task, per_source=5):
                 "source": "OpenAlex", "title": _clean(item.get("title"), 300),
                 "year": item.get("publication_year"), "authors": authors,
                 "abstract": _clean(_abstract_from_inverted_index(item.get("abstract_inverted_index")), 1800),
-                "url": source,
+                "url": source, "doi": item.get("doi"),
+                "open_access_pdf_url": ((item.get("best_oa_location") or {}).get("pdf_url") or ""),
+                "openalex_id": item.get("id"), "cited_by_api_url": item.get("cited_by_api_url") or "",
             })
     except Exception as exc:
         errors.append("OpenAlex: " + type(exc).__name__ + ": " + _clean(exc, 180))
 
-    # arXiv Atom API. Query is bounded and XML parsing is namespace-aware.
+
+    # Independent Crossref index broadens recall beyond OpenAlex and arXiv.
     try:
-        arxiv_query = " AND ".join("all:" + t for t in terms[:6])
-        url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({
-            "search_query": arxiv_query, "start": 0, "max_results": min(max(int(per_source), 1), 5),
-            "sortBy": "relevance", "sortOrder": "descending",
+        url = "https://api.crossref.org/works?" + urllib.parse.urlencode({
+            "query.bibliographic": query, "rows": min(max(int(per_source), 1), 5),
+            "select": "DOI,title,author,published,URL,abstract,link",
         })
-        root = ET.fromstring(_get(url).decode("utf-8"))
+        payload = json.loads(_get(url).decode("utf-8"))
+        for item in payload.get("message", {}).get("items", []):
+            dates = (item.get("published", {}).get("date-parts") or [[]])[0]
+            papers.append({
+                "source": "Crossref", "title": _clean((item.get("title") or [""])[0], 300),
+                "year": dates[0] if dates else None,
+                "authors": [(a.get("given", "") + " " + a.get("family", "")).strip() for a in item.get("author", [])[:4]],
+                "abstract": _clean(re.sub(r"<[^>]+>", " ", item.get("abstract", "")), 1800),
+                "url": item.get("URL", ""), "doi": item.get("DOI", ""),
+            })
+    except Exception as exc:
+        errors.append("Crossref: " + type(exc).__name__ + ": " + _clean(exc, 180))
+
+    # Semantic Scholar is an independent corpus; unauthenticated limits are handled as partial failure.
+    try:
+        url = "https://api.semanticscholar.org/graph/v1/paper/search?" + urllib.parse.urlencode({
+            "query": query, "limit": min(max(int(per_source), 1), 5),
+            "fields": "title,authors,year,abstract,externalIds,url,openAccessPdf,citationCount",
+        })
+        payload = json.loads(_get(url, timeout=18).decode("utf-8"))
+        for item in payload.get("data", []):
+            oa = item.get("openAccessPdf") or {}
+            ids = item.get("externalIds") or {}
+            papers.append({
+                "source": "Semantic Scholar", "title": _clean(item.get("title"), 300),
+                "year": item.get("year"), "authors": [a.get("name", "") for a in item.get("authors", [])[:4]],
+                "abstract": _clean(item.get("abstract"), 1800), "url": item.get("url", ""),
+                "doi": ids.get("DOI", ""), "open_access_pdf_url": oa.get("url", ""),
+                "citation_count": item.get("citationCount"),
+            })
+    except Exception as exc:
+        errors.append("Semantic Scholar: " + type(exc).__name__ + ": " + _clean(exc, 180))
+
+    # arXiv Atom API. Start precise, then relax only when the strict query is empty.
+    # This avoids silently returning zero papers for multi-concept tasks while keeping
+    # the fallback bounded to one additional public request.
+    arxiv_attempts = []
+    try:
         ns = {"a": "http://www.w3.org/2005/Atom"}
-        for entry in root.findall("a:entry", ns):
+        query_variants = [
+            ("strict_all_terms", " AND ".join("all:" + t for t in terms[:6])),
+            ("relaxed_any_terms", " OR ".join("all:" + t for t in terms[:4])),
+        ]
+        entries = []
+        for query_kind, arxiv_query in query_variants:
+            url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({
+                "search_query": arxiv_query, "start": 0, "max_results": min(max(int(per_source), 1), 5),
+                "sortBy": "relevance", "sortOrder": "descending",
+            })
+            root = ET.fromstring(_get(url).decode("utf-8"))
+            entries = root.findall("a:entry", ns)
+            arxiv_attempts.append({"strategy": query_kind, "query": arxiv_query, "result_count": len(entries)})
+            if entries:
+                break
+        for entry in entries:
             link = next((x.attrib.get("href", "") for x in entry.findall("a:link", ns)
                          if x.attrib.get("rel") == "alternate"), "")
             authors = [_clean(x.findtext("a:name", default="", namespaces=ns), 100)
@@ -114,17 +211,13 @@ def search_papers(task, per_source=5):
                 "year": _clean(entry.findtext("a:published", default="", namespaces=ns), 4),
                 "authors": authors,
                 "abstract": _clean(entry.findtext("a:summary", default="", namespaces=ns), 1800),
-                "url": link,
+                "url": link, "doi": _clean(entry.findtext("{http://arxiv.org/schemas/atom}doi", default=""), 180),
             })
     except Exception as exc:
         errors.append("arXiv: " + type(exc).__name__ + ": " + _clean(exc, 180))
+        arxiv_attempts.append({"strategy": "failed", "error": type(exc).__name__ + ": " + _clean(exc, 120)})
 
-    seen, unique = set(), []
-    for paper in papers:
-        key = (paper.get("url") or paper.get("title", "")).lower()
-        if key and key not in seen and paper.get("title"):
-            seen.add(key)
-            unique.append(paper)
+    unique = deduplicate_papers(papers)
     query_terms = set(terms)
     ranked, rejected_irrelevant = [], 0
     for paper in unique:
@@ -140,13 +233,157 @@ def search_papers(task, per_source=5):
         paper["search_relevance_terms"] = sorted(overlap)
         ranked.append(paper)
     ranked.sort(key=lambda paper: (-paper.get("search_relevance_score", 0), paper.get("title", "").casefold()))
+    # Greedy field balancing: at most three papers per confidently inferred field
+    # while enough alternatives exist; unknown/ambiguous papers remain eligible.
+    balanced, field_counts = [], {}
+    deferred = []
+    for paper in ranked:
+        field = infer_research_field(paper).get("field", "unknown")
+        if field != "unknown" and field_counts.get(field, 0) >= 3:
+            deferred.append(paper)
+            continue
+        balanced.append(paper)
+        if field != "unknown":
+            field_counts[field] = field_counts.get(field, 0) + 1
+        if len(balanced) >= 10:
+            break
+    if len(balanced) < 10:
+        balanced.extend(deferred[:10 - len(balanced)])
     return {
-        "papers": ranked[:10],
+        "papers": balanced[:10],
         "errors": errors,
         "query_terms": terms[:10],
         "rejected_irrelevant_results": rejected_irrelevant,
         "relevance_filter": "minimum_two_query_term_overlap",
+        "arxiv_search_attempts": arxiv_attempts,
     }
+
+
+def normalize_open_access_url(value):
+    """Repair common scholarly URL defects without weakening host/path checks."""
+    raw = _clean(value, 2000)
+    if not raw:
+        return ""
+    raw = raw.strip().strip("<>\\\"' ")
+    if raw.startswith("//"):
+        raw = "https:" + raw
+    elif "://" not in raw:
+        raw = "https://" + raw.lstrip("/")
+    parsed = urllib.parse.urlsplit(raw)
+    if parsed.scheme.lower() == "http":
+        parsed = parsed._replace(scheme="https")
+    if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
+        return ""
+    host = parsed.hostname.lower().rstrip(".")
+    if host in {"localhost", "metadata.google.internal"} or host.endswith((".localhost", ".local", ".internal")):
+        return ""
+    try:
+        import ipaddress
+        address = ipaddress.ip_address(host)
+        if not address.is_global:
+            return ""
+    except ValueError:
+        pass
+    return urllib.parse.urlunsplit(parsed._replace(fragment=""))
+
+
+def fetch_open_access_full_text(papers, max_papers=5, max_bytes=4000000, max_pages=12, max_chars=18000):
+    """Fetch legal OA full text from multiple public scholarly hosts with bounded retries."""
+    results = []
+    for paper in (papers or [])[:max(0, min(int(max_papers), 5))]:
+        ref = paper.get("reference")
+        raw_urls = [
+            paper.get("open_access_pdf_url", ""),
+            paper.get("pdf_url", ""),
+        ]
+        paper_url = str(paper.get("url") or "")
+        if re.search(r"(?i)\.pdf(?:$|[?#])", paper_url):
+            raw_urls.append(paper_url)
+        match = re.search(r"arxiv\.org/(?:abs|pdf)/([0-9]{4}\.[0-9]{4,5})(?:v[0-9]+)?", paper_url, re.I)
+        if match:
+            paper_id = match.group(1)
+            raw_urls.extend([
+                "https://export.arxiv.org/pdf/" + paper_id,
+                "https://arxiv.org/pdf/" + paper_id + ".pdf",
+            ])
+        urls = list(dict.fromkeys(normalize_open_access_url(url) for url in raw_urls))
+        urls = [url for url in urls if url][:5]
+        if not urls:
+            results.append({"reference": ref, "status": "not_available", "attempted_urls": []})
+            continue
+        last_error, record = "No candidate could be read.", None
+        attempted = []
+        for url in urls:
+            # A failed mirror gets one bounded retry; the next mirror is then tried.
+            for retry in range(2):
+                attempted.append({"url": url, "attempt": retry + 1})
+                try:
+                    from .internet import _validate_public_https, _OPENER
+                    _validate_public_https(url)
+                    request = urllib.request.Request(
+                        url, headers={"User-Agent": USER_AGENT, "Accept": "application/pdf,application/octet-stream"}
+                    )
+                    with _OPENER.open(request, timeout=18) as response:
+                        final_url = normalize_open_access_url(response.geturl())
+                        if final_url:
+                            _validate_public_https(final_url)
+                        content_type = str(response.headers.get("Content-Type", "")).lower()
+                        payload = response.read(max_bytes + 1)
+                    if not final_url:
+                        raise ValueError("Redirect target failed public HTTPS validation")
+                    if len(payload) > max_bytes:
+                        raise ValueError("PDF exceeded byte limit")
+                    if not payload.startswith(b"%PDF") and "pdf" not in content_type:
+                        raise ValueError("URL did not return a PDF")
+                    reader = PdfReader(io.BytesIO(payload), strict=False)
+                    pages = reader.pages[:max_pages]
+                    extracted = _clean("\\n".join((page.extract_text() or "") for page in pages), max_chars)
+                    if len(extracted) < 250:
+                        raise ValueError("Insufficient extractable text")
+                    record = {
+                        "reference": ref, "status": "fetched", "source_url": final_url,
+                        "pages_read": len(pages), "text": extracted,
+                        "evidence_level": "open_access_full_text",
+                        "truncated": len(extracted) >= max_chars,
+                        "attempted_urls": attempted,
+                    }
+                    break
+                except Exception as exc:
+                    last_error = type(exc).__name__ + ": " + _clean(exc, 160)
+            if record:
+                break
+        results.append(record or {
+            "reference": ref, "status": "failed", "reason": last_error, "attempted_urls": attempted,
+        })
+    return results
+
+
+def expand_openalex_citation_graph(papers, per_paper=4, max_seed_papers=3):
+    """Bounded forward-citation expansion using OpenAlex's public works API."""
+    found, errors = [], []
+    seeds = [p for p in (papers or []) if p.get("cited_by_api_url")][:max(0, min(int(max_seed_papers), 3))]
+    for seed in seeds:
+        url = seed.get("cited_by_api_url", "")
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme != "https" or parsed.hostname != "api.openalex.org":
+            continue
+        try:
+            endpoint = url + ("&" if "?" in url else "?") + urllib.parse.urlencode({"per-page": min(max(int(per_paper), 1), 5)})
+            payload = json.loads(_get(endpoint).decode("utf-8"))
+            for item in payload.get("results", []):
+                oa = item.get("best_oa_location") or {}
+                found.append({
+                    "source": "OpenAlex citation expansion", "title": _clean(item.get("title"), 300),
+                    "year": item.get("publication_year"), "authors": [],
+                    "abstract": _clean(_abstract_from_inverted_index(item.get("abstract_inverted_index")), 1800),
+                    "url": (item.get("primary_location") or {}).get("landing_page_url") or item.get("doi") or item.get("id"),
+                    "doi": item.get("doi"), "open_access_pdf_url": oa.get("pdf_url") or "",
+                    "openalex_id": item.get("id"), "citation_relation": "cites_seed",
+                })
+        except Exception as exc:
+            errors.append("OpenAlex citation expansion: " + type(exc).__name__ + ": " + _clean(exc, 140))
+    return {"papers": deduplicate_papers(found), "errors": errors}
+
 
 def _tokens(text):
     return [
@@ -259,7 +496,7 @@ def rank_gap_method_candidates(gap, papers, top_k=3):
             "status": "candidate_match_requires_human_or_agent_review",
         })
     ranked.sort(key=lambda item: (-item["score"], item["paper_index"]))
-    return ranked[:max(1, min(int(top_k), 5))]
+    return ranked[:max(1, min(int(top_k), 20))]
 
 
 def search_gap_followups(gaps, per_source=2, max_gaps=3):
@@ -344,7 +581,10 @@ def discover_cross_field_candidates(gaps, primary_papers, followup_papers, top_k
         source_field = infer_research_field(source_paper)
         if source_field["field"] == "unknown":
             continue
-        ranked = rank_gap_method_candidates(gap, followup_papers, top_k=max(top_k, 1))
+        # Rank the full bounded follow-up set before field filtering.
+        # Truncating to top_k first can let same-field papers crowd out every
+        # genuinely cross-field candidate below them.
+        ranked = rank_gap_method_candidates(gap, followup_papers, top_k=min(len(followup_papers), 20))
         for item in ranked:
             paper_index = item["paper_index"] - 1
             if paper_index < 0 or paper_index >= len(followup_papers):
@@ -424,6 +664,37 @@ def audit_transfer_prior_art(candidates, gaps, papers):
     return results
 
 
+
+def search_transfer_prior_art(candidates, gaps, max_candidates=3, per_source=3):
+    """Run separate multi-index prior-art searches for the problem-method pair."""
+    gap_map = {item.get("gap_id"): item for item in (gaps or [])}
+    searches, papers, errors = [], [], []
+    for candidate in (candidates or [])[:max(0, min(int(max_candidates), 3))]:
+        gap = gap_map.get(candidate.get("gap_id"), {})
+        query = _clean(
+            str(gap.get("statement", "")) + " " + str(candidate.get("method_title", "")),
+            220,
+        )
+        result = search_papers(query, per_source=per_source)
+        searches.append({
+            "gap_id": candidate.get("gap_id"),
+            "method_reference": candidate.get("method_reference"),
+            "query": query,
+            "result_count": len(result.get("papers", [])),
+            "providers": sorted({source for paper in result.get("papers", []) for source in paper.get("sources", [])}),
+            "errors": result.get("errors", []),
+        })
+        errors.extend(result.get("errors", []))
+        for paper in result.get("papers", []):
+            item = dict(paper)
+            item["research_role"] = "targeted_prior_art_candidate"
+            item["target_gap_id"] = candidate.get("gap_id")
+            item["target_method_reference"] = candidate.get("method_reference")
+            item["search_query"] = query
+            papers.append(item)
+    return {"searches": searches, "papers": deduplicate_papers(papers), "errors": errors}
+
+
 def format_transfer_prior_art_context(audits):
     if not audits:
         return "No cross-field transfer candidates to screen for prior work."
@@ -489,7 +760,10 @@ def format_research_context(result, max_papers=8, abstract_chars=800, max_passag
         blocks.append(
             f"[R{i}] {p.get('title')} ({p.get('year') or 'year unknown'}) | {p.get('source')}\n"
             f"Authors: {', '.join(p.get('authors') or []) or 'not supplied'}\n"
-            f"URL: {p.get('url') or 'not supplied'}\nAbstract: {(p.get('abstract') or 'abstract unavailable')[:abstract_chars]}"
+            f"URL: {p.get('url') or 'not supplied'}\nAbstract: {(p.get('abstract') or 'abstract unavailable')[:abstract_chars]}\n"
+            f"Full-text status: {p.get('full_text_status', 'not_attempted')}" + (
+                f"\nOpen-access full-text excerpt: {p.get('full_text', '')[:1000]}" if p.get("full_text") else ""
+            )
         )
         paper_passages = [item for item in passages if item.get("reference") == f"R{i}"][:max_passages]
         if paper_passages:

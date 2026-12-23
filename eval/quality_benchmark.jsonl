@@ -4,3 +4,5 @@
 {"id":"metric_achieved_unverified","description":"A numeric achieved-performance claim without qualification is flagged.","expected_metric_flag":true}
 {"id":"metric_estimate","description":"A numeric estimate is labelled as estimated.","expected_metric_flag":false}
 {"id":"metric_no_number","description":"A qualitative performance statement is not flagged as a numeric metric claim.","expected_metric_flag":false}
+{"id":"regression_pydantic_missing_derivation_and_refs","description":"A specialist missing derivation_steps and exact source/method references must trigger same-agent schema repair before being counted successful.","expected_recovery":"same_agent_bounded_repair","expected_protocol_valid":true}
+{"id":"regression_fulltext_url_and_evidence_distribution","description":"Malformed public scholarly URLs are normalized, alternate OA mirrors are attempted within bounds, and one validated excerpt is shared with all dependent agents.","expected_recovery":"normalized_mirror_and_shared_evidence","expected_protocol_valid":true}

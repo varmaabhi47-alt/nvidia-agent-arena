@@ -81,7 +81,8 @@ These are trace-integrity and process checks—not a semantic accuracy score and
 - Every paper-based factual claim must carry an exact excerpt from the corresponding retrieved abstract. The deterministic audit verifies the excerpt is present verbatim; it does not prove semantic entailment or full-text correctness.
 - Synthesis diagnostics flag unsupported author/year references, live-search claims without recorded tool calls, unqualified numeric performance claims, and suspicious sigma/p-value threshold pairings. These are deterministic heuristics, not a complete fact checker.
 - Generic missions without domain-specific terms skip broad paper retrieval to reduce irrelevant results. For model context, the engine ranks abstracts/passages and sends a bounded subset; the full retrieved corpus remains in the JSON report.
-- Specialist prompts constrain response length, task proposals, tool requests and transfer assessments to reduce truncated JSON and repeated context.
+- Specialist prompts use compact protocol payloads and a bounded 900-token completion floor (up to 1,200) so a complete JSON object is more likely to fit. Optional empty arrays may be omitted and are normalized; malformed/truncated objects remain rejected.
+- Final synthesis gets a separate bounded 1,200–1,600-token completion window and a compacted transcript, rather than trying to produce a long report inside the specialist token cap. A shorter 180–260-word synthesis is preferred; deterministic evidence-preserving recovery remains available.
 - Each inference is recorded with agent name, latency, prompt/completion tokens, retry count and failure status. The report also records aggregate totals and execution mode. The current engine remains sequential; parallel execution is not enabled.
 - PydanticAI v2 is available as an optional NVIDIA-compatible transport. The manual GitHub Actions workflow defaults to `pydantic_ai`; select `openai` to compare the original SDK. Both use the same mission call budget and no-retry policy.
 
@@ -138,10 +139,11 @@ Previous role mentions such as `@literature_scout`, `@lead_researcher`, and `@sk
 
 ## Call limits
 
-- 16 calls (default): enough for the 12 specialists, final synthesis, and a small amount of follow-up.
-- 12 / 10 / 6: compact runs.
-- 50 / 100 / 200 / 500: optional larger hard ceilings; choose deliberately.
-- A call ceiling is not a target and does not increase NVIDIA's quota. Free-tier model quotas and rate limits vary.
+- 12 calls is the default mission ceiling.
+- 16 calls is the hard maximum supported by the CLI and GitHub issue-chat workflow.
+- 10 or 6 calls are available for compact runs.
+- The ceiling includes specialist requests and final synthesis; it is a limit, not a target.
+- A larger ceiling does not increase NVIDIA's quota. Free-tier model quotas and rate limits vary.
 
 ## Important limitations
 

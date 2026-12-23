@@ -26,7 +26,7 @@ def audit_metric_claims(report):
 
 
 _TRANSFER_REQUIRED_FIELDS = (
-    "mechanism", "assumptions", "target_domain_constraints", "predicted_effect",
+    "mechanism", "assumptions", "variables", "governing_equations", "derivation_steps", "dimensional_consistency", "boundary_conditions", "target_domain_constraints", "predicted_effect",
     "falsification_test", "failure_criteria", "prior_art_status", "evidence_refs", "confidence",
 )
 
@@ -68,7 +68,7 @@ def audit_transfer_assessments(report):
                             "missing_fields": absent if matches else ["structured_assessment_missing"]})
     return {"passed": not missing, "candidate_count": len(candidates),
             "assessed_count": len(candidates) - len(missing), "missing_or_incomplete": missing,
-            "scope": "structural completeness and reference-presence check; not semantic mechanism verification"}
+            "scope": "structural mathematical derivation completeness; equations are not machine-proved and require independent scientific review"}
 
 
 def audit_synthesis_claims(report):
@@ -195,6 +195,10 @@ def evaluate_report(report):
             "passed": not completed_without_verification,
             "unverified_completion_claims": completed_without_verification,
         },
+        "internet_tool_protocol": {
+            "passed": sum(int(item.get("rejected_tool_calls", 0) or 0) for item in conversation) == 0,
+            "rejected_calls": sum(int(item.get("rejected_tool_calls", 0) or 0) for item in conversation),
+        },
         "internet_tool_budget": {
             "passed": 0 <= tool_calls <= tool_limit,
             "calls_used": tool_calls,
@@ -232,9 +236,17 @@ def evaluate_report(report):
     evidence_required = bool(report.get("research", {}).get("papers")) and any(
         item.get("status") == "ok" for item in agent_messages
     )
+    final_text = str(report.get("final_summary", {}).get("text", ""))
+    final_excerpt_count = sum(1 for item in evidence_audit.get("evidence_registry", [])
+                              if item.get("author") == "integration_synthesizer")
+    final_citations = bool(re.search(r"\[R\d+\]", final_text))
     checks["citation_excerpt_verification"] = {
-        "passed": evidence_audit["passed"] and (not evidence_required or evidence_audit["checked_excerpts"] > 0),
+        "passed": evidence_audit["passed"] and
+                  (not evidence_required or evidence_audit["checked_excerpts"] > 0) and
+                  (not evidence_required or final_excerpt_count > 0),
         "evidence_required_when_papers_available": evidence_required,
+        "final_summary_citations_present": final_citations,
+        "final_summary_verified_excerpts": final_excerpt_count,
         "checked_excerpts": evidence_audit["checked_excerpts"],
         "valid_excerpts": evidence_audit["valid_excerpts"],
         "missing_excerpts": evidence_audit["missing_excerpts"],
@@ -273,3 +285,34 @@ def evaluate_report(report):
         "agent_protocol_validity_rate": round(protocol_valid / total_agents, 3) if total_agents else None,
         "agent_error_rate": round(agent_errors / total_agents, 3) if total_agents else None,
     }
+
+
+def enforce_evidence_first_summary(report):
+    """Downgrade the final verdict when no final-synthesis excerpts are verified."""
+    final = report.get("final_summary", {})
+    if not isinstance(final, dict) or final.get("status") != "ok":
+        return report
+    papers = report.get("research", {}).get("papers", [])
+    if not papers:
+        final["evidence_verdict"] = "insufficient_retrieved_sources"
+        return report
+    audit = audit_citation_evidence(report)
+    final_verified = [
+        item for item in audit.get("evidence_registry", [])
+        if item.get("author") == "integration_synthesizer" and item.get("verbatim_match")
+    ]
+    if not final_verified:
+        final["evidence_verdict"] = "unverified_no_final_source_excerpts"
+        final["claim_status"] = "hypothesis_only"
+        text = str(final.get("text", ""))
+        final["text"] = (
+            "## UNVERIFIED — evidence gate not met\n\n"
+            "No verbatim source excerpt from the retrieved literature was verified in the final synthesis. "
+            "Do not treat any proposed transfer as promising, supported, or validated. "
+            "The following material is retained only as an unverified lead for further investigation.\n\n"
+            + text
+        )
+    else:
+        final["evidence_verdict"] = "verbatim_provenance_present_semantics_unverified"
+        final["claim_status"] = "hypothesis_only"
+    return report

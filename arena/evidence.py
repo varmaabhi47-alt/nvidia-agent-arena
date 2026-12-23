@@ -41,15 +41,18 @@ def audit_citation_evidence(report):
             quote_refs.add(ref)
             paper = sources.get(ref)
             abstract = _normalize((paper or {}).get("abstract", ""))
+            full_text = _normalize((paper or {}).get("full_text", ""))
             normalized_excerpt = _normalize(excerpt)
             word_count = len(re.findall(r"\b[\w'-]+\b", excerpt))
-            valid = bool(paper and normalized_excerpt and normalized_excerpt in abstract and 8 <= word_count <= 120)
+            full_text_match = bool(full_text and normalized_excerpt and normalized_excerpt in full_text)
+            abstract_match = bool(abstract and normalized_excerpt and normalized_excerpt in abstract)
+            valid = bool(paper and (full_text_match or abstract_match) and 8 <= word_count <= 120)
             record = {
                 "author": author,
                 "reference": ref,
                 "excerpt": excerpt.strip()[:700],
                 "verbatim_match": valid,
-                "evidence_level": "abstract_only" if valid else "unverified",
+                "evidence_level": "open_access_full_text" if full_text_match else ("abstract_only" if abstract_match else "unverified"),
             }
             checked.append(record)
             if not valid:
@@ -59,7 +62,7 @@ def audit_citation_evidence(report):
 
     return {
         "type": "verbatim_citation_evidence_audit",
-        "scope": "retrieved abstract text only; no semantic entailment or full-text verification",
+        "scope": "verbatim match against retrieved open-access full text when available, otherwise abstract; semantic entailment is not established",
         "passed": not missing and not invalid,
         "checked_excerpts": len(checked),
         "valid_excerpts": sum(1 for item in checked if item["verbatim_match"]),
@@ -67,3 +70,74 @@ def audit_citation_evidence(report):
         "invalid_excerpts": invalid,
         "evidence_registry": checked,
     }
+
+
+def append_verbatim_source_excerpts(final_text, papers, max_refs=8):
+    """Attach exact retrieved passages for cited refs; prefer full text, then abstract."""
+    text = str(final_text or "")
+    cited = list(dict.fromkeys(_CITATION.findall(text)))[:max_refs]
+    sources = {f"R{i}": paper for i, paper in enumerate(papers or [], 1)}
+    additions = []
+    for ref in cited:
+        paper = sources.get(ref)
+        if not paper:
+            continue
+        selected, level = "", "unverified"
+        for candidate_level, source_text in (
+            ("open_access_full_text", str(paper.get("full_text") or "")),
+            ("abstract_only", str(paper.get("abstract") or "")),
+        ):
+            for sentence in re.split(r"(?<=[.!?])\s+", source_text.strip()):
+                words = re.findall(r"\b[\w'-]+\b", sentence)
+                if 8 <= len(words) <= 120 and _normalize(sentence) in _normalize(source_text):
+                    selected, level = sentence.strip(), candidate_level
+                    break
+            if selected:
+                break
+        if selected:
+            additions.append(
+                f'\n\nEvidence [{ref}]: "{selected}" (verbatim {level} excerpt; not a semantic entailment verdict)'
+            )
+    return text + "".join(additions) if additions else text
+
+
+def build_shared_evidence_context(papers, max_refs=12):
+    """Build one immutable, validated excerpt bundle shared by every specialist."""
+    sources = []
+    for index, paper in enumerate(papers or [], 1):
+        ref = paper.get("reference") or f"R{index}"
+        selected, level = "", "no_excerpt"
+        for candidate_level, source_text in (
+            ("open_access_full_text", str(paper.get("full_text") or "")),
+            ("abstract_only", str(paper.get("abstract") or "")),
+        ):
+            for sentence in re.split(r"(?<=[.!?])\s+", source_text.strip()):
+                words = re.findall(r"\b[\w'-]+\b", sentence)
+                if 8 <= len(words) <= 120 and _normalize(sentence) in _normalize(source_text):
+                    selected, level = sentence.strip(), candidate_level
+                    break
+            if selected:
+                break
+        if selected:
+            sources.append({
+                "reference": ref,
+                "title": str(paper.get("title") or "Title unavailable")[:220],
+                "evidence_level": level,
+                "excerpt": selected,
+                "verbatim_match": True,
+            })
+        if len(sources) >= max(1, min(int(max_refs), 20)):
+            break
+    if not sources:
+        return "", []
+    lines = [
+        "## SHARED VERIFIED EVIDENCE REGISTRY",
+        "The same source-linked excerpt registry is supplied to every specialist. "
+        "Quote excerpts exactly; do not paraphrase them as quotations. A verbatim match proves provenance, not entailment.",
+    ]
+    for item in sources:
+        lines.append(
+            f"- [{item['reference']}] {item['title']} | {item['evidence_level']} | "
+            f'Verified excerpt: "{item["excerpt"]}"'
+        )
+    return "\n".join(lines), sources
