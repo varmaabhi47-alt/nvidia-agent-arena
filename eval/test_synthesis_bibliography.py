@@ -97,6 +97,60 @@ class ResearchGapExtractionTests(unittest.TestCase):
         self.assertEqual([p["title"] for p in surviving_followups], ["Distinct method paper"])
         self.assertEqual(surviving_followups[0]["reference"], "R3")
 
+    def test_partial_assessment_survives_failed_verifier_turn_and_recovery(self):
+        from arena.contracts import merge_assessment_contributions
+        conversation = [
+            {"from": "mechanism_engineer", "status": "ok", "transfer_assessments": [{
+                "gap_id": "G2", "method_reference": "R18", "mechanism": "A causal mechanism with sufficient detail.",
+                "assumptions": ["The target process preserves the relevant boundary conditions."],
+                "target_domain_constraints": ["The target system operates within the stated regime."],
+                "predicted_effect": "The mechanism should alter the measured response.", "confidence": "low"
+            }]},
+            {"from": "first_principles_engineer", "status": "ok", "transfer_assessments": [{
+                "gap_id": "G2", "method_reference": "R18", "variables": ["x is the measured state variable."],
+                "governing_equations": ["x(t)=x0 exp(-kt)"], "derivation_steps": ["Substitute the boundary condition into the governing equation."],
+                "dimensional_consistency": "Both sides have the same dimension.", "boundary_conditions": ["Initial state x(0)=x0."],
+                "confidence": "low"
+            }]},
+            {"from": "verification_engineer", "status": "error", "transfer_assessments": [{
+                "gap_id": "G2", "method_reference": "R18", "falsification_test": "Compare the predicted response against a blinded control under matched conditions.",
+                "failure_criteria": "Reject the transfer if the predicted response is absent or reverses sign.",
+                "confidence": "unknown"
+            }]},
+            {"from": "verification_engineer", "status": "ok", "transfer_assessments": [{
+                "gap_id": "G2", "method_reference": "R18", "prior_art_status": "A targeted prior-art review is still required before novelty can be assessed.",
+                "evidence_refs": ["INSUFFICIENT_EVIDENCE: the retrieved records do not establish two independent supporting sources."]
+            }]}
+        ]
+        item = merge_assessment_contributions(conversation)[0]
+        self.assertEqual(item["falsification_test"], "Compare the predicted response against a blinded control under matched conditions.")
+        self.assertEqual(item["failure_criteria"], "Reject the transfer if the predicted response is absent or reverses sign.")
+        self.assertEqual(item["prior_art_status"], "A targeted prior-art review is still required before novelty can be assessed.")
+        self.assertTrue(item["complete"])
+        self.assertEqual(item["missing_roles"], [])
+        self.assertEqual(item["assessment_state"], "insufficient_evidence")
+
+    def test_verification_fields_are_required_before_assessment_is_complete(self):
+        from arena.contracts import merge_assessment_contributions
+        conversation = [
+            {"from": "mechanism_engineer", "status": "ok", "transfer_assessments": [{
+                "gap_id": "G1", "method_reference": "R2", "mechanism": "A plausible mechanism with causal detail.",
+                "assumptions": ["The relevant process remains stable."], "target_domain_constraints": ["The target has matching conditions."],
+                "predicted_effect": "The target response changes in the predicted direction.", "confidence": "low"
+            }]},
+            {"from": "first_principles_engineer", "status": "ok", "transfer_assessments": [{
+                "gap_id": "G1", "method_reference": "R2", "variables": ["x is the measured state."],
+                "governing_equations": ["x(t)=x0 exp(-kt)"], "derivation_steps": ["Apply the initial condition."],
+                "dimensional_consistency": "Both sides have matching dimensions.", "boundary_conditions": ["x(0)=x0."],
+                "confidence": "low"
+            }]},
+            {"from": "verification_engineer", "status": "ok", "transfer_assessments": [{"gap_id": "G1", "method_reference": "R2", "confidence": "unknown"}]}
+        ]
+        item = merge_assessment_contributions(conversation)[0]
+        self.assertFalse(item["complete"])
+        self.assertEqual(set(item["missing_fields"]), {"falsification_test", "failure_criteria", "prior_art_status", "evidence_refs"})
+        self.assertEqual(item["missing_roles"], [])
+
     def test_quality_gate_fails_when_sources_exist_but_discovery_is_empty(self):
         from arena.evaluation import evaluate_report
         report = {"research": {"papers": [{"title": "Relevant paper", "url": "https://doi.org/10.1234/test", "abstract": "Battery acoustic emission monitoring and failure detection.", "search_relevance_score": 0.8, "search_relevance_terms": ["battery", "acoustic", "monitoring"]}], "research_gaps": [], "cross_field_candidates": []}, "conversation": [], "task_board": [], "internet_tools": {}, "limits": {}, "final_summary": {"status": "ok", "text": ""}}
