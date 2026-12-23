@@ -26,7 +26,26 @@ function botConfig(env, id) {
     /^[A-Za-z0-9_-]{32,256}$/.test(value.webhook_secret)
     ? value : null;
 }
+export function validateAssignments(env) {
+  const map = assignments(env);
+  const configured = bots(env);
+  const owners = new Map();
+  for (const [role, botId] of Object.entries(map)) {
+    if (!AGENT_IDS.includes(role)) return { ok: false, reason: "unknown_role", role };
+    if (!isBotId(botId)) return { ok: false, reason: "invalid_bot_id", role };
+    if (!Object.prototype.hasOwnProperty.call(configured, botId) || !botConfig(env, botId)) {
+      return { ok: false, reason: "bot_not_configured", role, bot_id: botId };
+    }
+    if (owners.has(botId)) {
+      return { ok: false, reason: "duplicate_bot_assignment", role, bot_id: botId, assigned_role: owners.get(botId) };
+    }
+    owners.set(botId, role);
+  }
+  return { ok: true };
+}
 function assignedAgent(env, botId) {
+  const validation = validateAssignments(env);
+  if (!validation.ok) return null;
   const map = assignments(env);
   return AGENT_IDS.find(role => map[role] === botId) || (AGENT_IDS.includes(botId) ? botId : null);
 }
@@ -275,6 +294,8 @@ export async function handleAgentInternal(request,env,url) {
   if(!env.TELEGRAM_INTERNAL_SECRET || !await secretEqual(request.headers.get("Authorization")||"",expected)) return json({error:"Unauthorized"},401);
   if(!env.DB) return json({error:"D1 is not configured."},503);
   if(request.method==="POST" && url.pathname==="/internal/agents/register") {
+    const assignmentCheck = validateAssignments(env);
+    if (!assignmentCheck.ok) return json({ ok: false, error: "invalid_assignment_map", detail: assignmentCheck }, 400);
     const configured=bots(env), results=[], tokenOwners=new Map(), secretOwners=new Map();
     let configuredCount=0, registeredCount=0, failedCount=0;
     const entries=Object.keys(configured).filter(id=>AGENT_IDS.includes(id)||isBotId(id)).sort();
