@@ -237,32 +237,32 @@ export async function handleAgentWebhook(request, env, slug, ctx) {
   const updateId = Number.isSafeInteger(update.update_id) ? String(update.update_id) : "";
   if (updateId) {
     const duplicate = await env.DB.prepare("SELECT job_id FROM agent_job_meta WHERE agent_slug=? AND telegram_update_id=?")
-      .bind(slug, updateId).first();
+      .bind(role, updateId).first();
     if (duplicate) return json({ ok: true, duplicate: true, job_id: duplicate.job_id });
   }
   const now = Date.now();
   const jobId = crypto.randomUUID();
   try {
     const inserted = await env.DB.prepare("INSERT INTO telegram_jobs(job_id,update_id,chat_id,user_id,task,status,created_at) SELECT ?,NULL,?,?,?,'queued',? WHERE (SELECT COUNT(*) FROM telegram_jobs WHERE status IN ('queued','running'))=0")
-      .bind(jobId, chatId, userId, "@" + slug + " " + task, now).run();
+      .bind(jobId, chatId, userId, "@" + role + " " + task, now).run();
     if (!inserted.meta || inserted.meta.changes !== 1) {
       try { await api(config.token, "sendMessage", { chat_id: chatId, text: "Arena is processing another mission. Your mission was not queued; please retry when it finishes." }); } catch {}
       return json({ ok: true, busy: true });
     }
     await env.DB.prepare("INSERT INTO agent_job_meta(job_id,agent_slug,chat_id,created_at,telegram_update_id) VALUES(?,?,?,?,?)")
-      .bind(jobId, slug, chatId, now, updateId || null).run();
+      .bind(jobId, role, chatId, now, updateId || null).run();
     await env.DB.prepare("INSERT INTO agent_messages(message_id,job_id,from_agent,to_agent,message_type,content,created_at,delivery_status) VALUES(?,?, 'user', ?, 'user_message', ?, ?, 'accepted')")
-      .bind(crypto.randomUUID(), jobId, slug, task, now).run();
+      .bind(crypto.randomUUID(), jobId, role, task, now).run();
   } catch (error) {
     try { await api(config.token, "sendMessage", { chat_id: chatId, text: "I couldn't save this mission. Please retry." }); } catch {}
     return json({ ok: false, error: "queue_failed" }, 503);
   }
-  await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'busy',?)").bind(slug, now).run();
+  await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'busy',?)").bind(role, now).run();
   let started;
   try { started = await dispatch(env); } catch { started = { ok: false }; }
   if (!started.ok) {
     await env.DB.prepare("UPDATE telegram_jobs SET status='failed',finished_at=? WHERE job_id=? AND status='queued'").bind(Date.now(), jobId).run();
-    await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'error',?)").bind(slug, Date.now()).run();
+    await env.DB.prepare("INSERT OR REPLACE INTO agent_presence(agent_id,status,updated_at) VALUES(?,'error',?)").bind(role, Date.now()).run();
     try { await api(config.token, "sendMessage", { chat_id: chatId, text: "I saved your mission, but GitHub Actions could not start it. The queue entry was marked failed. Check the Arena runner token and workflow permissions." }); } catch {}
     return json({ ok: false, job_id: jobId, dispatched: false }, 503);
   }
