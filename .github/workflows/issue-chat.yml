@@ -14,16 +14,20 @@ concurrency:
 
 jobs:
   reply:
-    if: github.event.issue.pull_request == null && startsWith(github.event.comment.body, '@arena') && github.event.comment.user.type != 'Bot'
+    if: github.event.issue.pull_request == null && startsWith(github.event.comment.body, '@arena') && github.event.comment.user.type != 'Bot' && github.event.comment.user.login == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m pip install -r requirements.txt
+      - name: Checkout approved mission code ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.context.outputs.ref }}
+          clean: false
       - name: Build context from this issue conversation
+        id: context
         uses: actions/github-script@v7
         with:
           script: |
@@ -37,9 +41,15 @@ jobs:
               `${c.user.login}: ${c.body}`
             ).join('\n\n');
             const rawCurrent = context.payload.comment.body.replace(/^@arena\s*/i, '').trim();
-            const budgetMatch = rawCurrent.match(/^\[calls=(6|10|12|16)\]\s*/i);
-            const maxCalls = budgetMatch ? budgetMatch[1] : '12';
-            const current = rawCurrent.replace(/^\[calls=(6|10|12|16)\]\s*/i, '').trim();
+            const refMatch = rawCurrent.match(/^\[ref=([a-zA-Z0-9._/-]+)\]\s*/i);
+            const requestedRef = refMatch ? refMatch[1] : 'main';
+            const allowedRefs = new Set(['main', 'feat/research-orchestration-v2']);
+            if (!allowedRefs.has(requestedRef)) throw new Error(`Ref is not allowlisted: ${requestedRef}`);
+            core.setOutput('ref', requestedRef);
+            const withoutRef = rawCurrent.replace(/^\[ref=[a-zA-Z0-9._/-]+\]\s*/i, '');
+            const budgetMatch = withoutRef.match(/^\[calls=(6|10|12|16|50)\]\s*/i);
+            const maxCalls = budgetMatch ? budgetMatch[1] : '50';
+            const current = withoutRef.replace(/^\[calls=(6|10|12|16|50)\]\s*/i, '').trim();
             fs.writeFileSync('arena_max_calls.txt', maxCalls, 'utf8');
             const prompt = [
               'You are responding to the newest user mission in an ongoing engineering-team chat.',
@@ -54,6 +64,12 @@ jobs:
               current
             ].join('\n');
             fs.writeFileSync('arena_task.txt', prompt, 'utf8');
+      - name: Checkout approved mission code ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.context.outputs.ref }}
+          clean: false
+      - run: python -m pip install -r requirements.txt
       - name: Run engineering organization
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
@@ -61,7 +77,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           python -m arena.cli selftest
-          python -m arena.cli run "$(cat arena_task.txt)" --auto-model --max-calls "$(cat arena_max_calls.txt)" --max-tokens 500
+          python -m arena.cli run --task-file arena_task.txt --auto-model --max-calls "$(cat arena_max_calls.txt)" --max-tokens 1400
       - name: Upload mission report for isolated verification
         if: always() && hashFiles('runs/*.json') != ''
         uses: actions/upload-artifact@v4
