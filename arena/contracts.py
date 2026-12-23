@@ -249,7 +249,12 @@ def merge_assessment_contributions(conversation):
     merged = {}
     for message in conversation:
         role = message.get("from")
-        if role not in ROLE_ASSESSMENT_MODELS or message.get("status") not in (None, "ok"):
+        # Validated structured contributions remain durable even if the surrounding
+        # agent turn later reports an execution error. Invalid protocol payloads are
+        # stripped by the engine before they enter this transcript.
+        if role not in ROLE_ASSESSMENT_MODELS:
+            continue
+        if message.get("status") not in (None, "ok", "partial", "error") or not isinstance(message.get("transfer_assessments", []), list):
             continue
         for contribution in message.get("transfer_assessments", []):
             if not isinstance(contribution, dict):
