@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const workerSource = await readFile(new URL("./agent-mesh.js", import.meta.url), "utf8");
-const { validateAssignments } = await import("data:text/javascript;base64," + Buffer.from(workerSource).toString("base64"));
+const { validateAssignments, sendAgentMessage } = await import("data:text/javascript;base64," + Buffer.from(workerSource).toString("base64"));
 
 const envWith = (assignments, bots = {
   bot_01: { token: "token-one", webhook_secret: "s".repeat(32) },
@@ -43,4 +43,14 @@ test("rejects malformed assignment JSON instead of silently treating it as empty
   const result = validateAssignments(env);
   assert.equal(result.ok, false);
   assert.equal(result.reason, "invalid_assignment_map");
+});
+
+test("does not fall back to the shared bot when assignment JSON is malformed", async () => {
+  const env = envWith({});
+  env.AGENT_BOT_ASSIGNMENTS_JSON = "{not-json";
+  env.TELEGRAM_BOT_TOKEN = "legacy-token";
+  await assert.rejects(
+    sendAgentMessage(env, "mission_commander", "123", "hello"),
+    /Invalid agent bot assignment configuration/
+  );
 });
