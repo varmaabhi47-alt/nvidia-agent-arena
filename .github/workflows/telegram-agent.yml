@@ -86,7 +86,7 @@ jobs:
           except Exception:
               raise SystemExit("Agent mesh returned a non-JSON response.")
           if mesh_status < 200 or mesh_status >= 300 or not mesh_result.get("ok"):
-              raise SystemExit("Not all 13 agent bot webhooks registered. Configure AGENT_BOTS_JSON and retry.")
+              raise SystemExit("No agent bot webhooks were registered successfully. Check the configured entries and retry. A partial registration is valid; unconfigured agents remain pending.")
           PY
       - name: Claim one private queued mission
         id: claim
