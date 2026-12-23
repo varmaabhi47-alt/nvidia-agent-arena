@@ -494,7 +494,8 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
             if role not in report["coordination"]["skipped_agents_missing_candidate_packet"]:
                 report["coordination"]["skipped_agents_missing_candidate_packet"].append(role)
             continue
-        if role in FINAL_ONLY_ROLES or turns_by_agent[role] >= 2 or (turns_by_agent[role] >= 1 and role not in followup_roles):
+        max_role_turns = 3 if role in ROLE_ASSESSMENT_MODELS else 2
+        if role in FINAL_ONLY_ROLES or turns_by_agent[role] >= max_role_turns or (turns_by_agent[role] >= 1 and role not in followup_roles):
             continue
         followup_roles.discard(role)
         turns_by_agent[role] += 1
@@ -780,12 +781,15 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                 missing_roles = set(completion.get("missing_roles", ROLE_ASSESSMENT_MODELS))
                 for assessor, owned_fields in ROLE_FIELDS.items():
                     needs_recovery = assessor in missing_roles or bool(missing_fields.intersection(owned_fields))
-                    if not needs_recovery or turns_by_agent[assessor] >= 2 or assessor in queued:
+                    if not needs_recovery or turns_by_agent[assessor] >= 3 or assessor in queued:
                         continue
                     recovery_task = "transfer-assessment-recovery:all"
-                    # Finish the complete first-pass assessor roster before spending recovery calls.
-                    # Front-loading one assessor's retry can starve later assessors at the hard budget.
-                    pending.append((assessor, recovery_task))
+                    # The verifier is the final completeness gate. Give its recovery the
+                    # next protected slot; other assessors remain FIFO to avoid starvation.
+                    if assessor == "verification_engineer":
+                        pending.appendleft((assessor, recovery_task))
+                    else:
+                        pending.append((assessor, recovery_task))
                     queued.add(assessor)
                     followup_roles.add(assessor)
                     report["coordination"].setdefault("field_recovery_queue", []).append({
@@ -795,11 +799,12 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                     })
 
         # One bounded, separately budget-counted retry for malformed structured output.
-        if status == "error" and result.get("protocol_valid") is False and turns_by_agent[role] < 2 and role not in queued:
+        retry_turn_limit = 3 if role in ROLE_ASSESSMENT_MODELS else 2
+        if status == "error" and result.get("protocol_valid") is False and turns_by_agent[role] < retry_turn_limit and role not in queued:
             pending.append((role, task_id))
             queued.add(role)
             followup_roles.add(role)
-        if status == "error" and "assessment_task_not_completed" in result.get("quality_flags", []) and turns_by_agent[role] < 2 and role not in queued:
+        if status == "error" and "assessment_task_not_completed" in result.get("quality_flags", []) and turns_by_agent[role] < retry_turn_limit and role not in queued:
             pending.append((role, task_id))
             queued.add(role)
             followup_roles.add(role)
@@ -852,7 +857,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                 "protocol_valid": True,
             })
 
-        if (tool_requests or rejected_tool_calls) and role not in queued and turns_by_agent[role] < 2:
+        if (tool_requests or rejected_tool_calls) and role not in queued and turns_by_agent[role] < (3 if role in ROLE_ASSESSMENT_MODELS else 2):
             pending.append((role, task_id))
             queued.add(role)
             followup_roles.add(role)
@@ -871,7 +876,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                 "verification_required": True,
             }
             report["task_board"].append(item)
-            if turns_by_agent[proposal["owner"]] < 2 and proposal["owner"] not in queued:
+            if turns_by_agent[proposal["owner"]] < (3 if proposal["owner"] in ROLE_ASSESSMENT_MODELS else 2) and proposal["owner"] not in queued:
                 pending.append((proposal["owner"], new_id))
                 queued.add(proposal["owner"])
                 followup_roles.add(proposal["owner"])
@@ -885,7 +890,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
                     queued.add(specialist)
 
         for recipient in recipients:
-            if turns_by_agent[recipient] < 2 and recipient not in queued:
+            if turns_by_agent[recipient] < (3 if recipient in ROLE_ASSESSMENT_MODELS else 2) and recipient not in queued:
                 pending.append((recipient, None))
                 queued.add(recipient)
                 followup_roles.add(recipient)
