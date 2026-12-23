@@ -81,25 +81,46 @@ def _text(value, limit=500):
     return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
 
 def _normalize_search_query(raw):
-    """Repair common malformed search-query wrappers without inventing a topic."""
+    """Normalize a provider query while retaining recoverable technical terms."""
     if isinstance(raw, dict):
-        raw = raw.get("query") or raw.get("text") or raw.get("value") or raw.get("question") or ""
-    query = str(raw or "").strip()
-    query = re.sub(r"(?i)^\s*(?:query|search(?: terms?)?|question|topic)\s*[:=]\s*", "", query)
+        for key in ("query", "question", "topic", "search_terms", "keywords", "text", "value"):
+            value = raw.get(key)
+            if value not in (None, "", [], {}):
+                try:
+                    return _normalize_search_query(value)
+                except ValueError:
+                    continue
+        raw = " ".join(str(value) for value in raw.values() if isinstance(value, str))
+    if isinstance(raw, (list, tuple)):
+        raw = " ".join(str(value) for value in raw if isinstance(value, (str, int, float)))
+    query = str(raw or "").replace("\\n", " ").replace("\\t", " ").strip()
+    query = re.sub(r"(?is)^\s*```(?:json|text)?\s*|\s*```\s*$", " ", query)
+    query = re.sub(r"(?i)^\s*(?:query|search(?: terms?)?|question|topic|keywords?)\s*[:=]\s*", "", query)
+    query = re.sub(r"(?i)\b(?:query|search terms?|question|topic)\s*[:=]", " ", query)
     query = query.strip().strip("\"' ")
+    query = re.sub(r"[\r\n\t]+", " ", query)
     query = re.sub(r"\s+", " ", query)
     query = re.sub(r"^[\s\W_]+|[\s\W_]+$", "", query)
-    if len(query) < 3:
-        tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9-]{2,}", query)
-        query = " ".join(tokens)
-    if len(query) < 3:
+    # Salvage meaningful tokens from malformed wrappers/punctuation, including short
+    # domain terms such as AI; never turn an empty payload into a generic search.
+    tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9+#.-]{1,}", query)
+    query = " ".join(dict.fromkeys(token.strip(".-+") for token in tokens if token.strip(".-+")))
+    if len(query) < 2:
         raise ValueError("Search query is missing or too short after bounded normalization.")
     return query[:240]
 
 
 def _query(args):
-    raw = args.get("query") or args.get("question") or args.get("topic") or args.get("search_terms") or ""
-    return _normalize_search_query(raw)
+    if not isinstance(args, dict):
+        return _normalize_search_query(args)
+    for key in ("query", "question", "topic", "search_terms", "keywords", "text", "value"):
+        value = args.get(key)
+        if value not in (None, "", [], {}):
+            try:
+                return _normalize_search_query(value)
+            except ValueError:
+                pass
+    raise ValueError("No usable query field was supplied.")
 
 
 def _normalize_public_url(value):
@@ -336,8 +357,47 @@ def search_stackoverflow(args):
     ], "quota_remaining": data.get("quota_remaining")}
 
 def search_scholarly_papers(args):
+    """Attempt the supplied query, then at most two grounded argument fallbacks."""
     from .research import search_papers
-    result = search_papers(_query(args), per_source=5)
+    attempts, candidates = [], []
+    try:
+        candidates.append(_query(args))
+    except ValueError as exc:
+        attempts.append({"status": "rejected", "reason": str(exc)})
+    if isinstance(args, dict):
+        for key in ("question", "topic", "search_terms", "keywords", "text", "value"):
+            value = args.get(key)
+            if value in (None, "", [], {}):
+                continue
+            try:
+                candidate = _normalize_search_query(value)
+            except ValueError:
+                continue
+            if candidate not in candidates:
+                candidates.append(candidate)
+    # A final salvage pass may recover terms from a malformed JSON-like query string.
+    if isinstance(args, dict) and len(candidates) < 3:
+        raw = " ".join(str(args.get(key, "")) for key in
+                       ("query", "question", "topic", "search_terms", "keywords"))
+        try:
+            candidate = _normalize_search_query(raw)
+            if candidate not in candidates:
+                candidates.append(candidate)
+        except ValueError:
+            pass
+    candidates = candidates[:3]
+    if not candidates:
+        return {"papers": [], "errors": ["Scholarly search abandoned after bounded query recovery found no usable technical terms."],
+                "query_terms": [], "search_attempts": attempts}
+    for candidate in candidates:
+        result = search_papers(candidate, per_source=5)
+        attempts.append({"query": candidate, "status": "searched",
+                         "paper_count": len(result.get("papers", [])),
+                         "errors": result.get("errors", [])[:2]})
+        if result.get("papers"):
+            result["query_recovery_attempts"] = attempts
+            return result
+    result["query_recovery_attempts"] = attempts
     return result
 
 
