@@ -11,13 +11,28 @@ function bots(env) {
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   } catch { return {}; }
 }
-function botConfig(env, slug) {
-  if (!AGENT_IDS.includes(slug)) return null;
-  const value = bots(env)[slug];
+function assignments(env) {
+  try {
+    const value = JSON.parse(env.AGENT_BOT_ASSIGNMENTS_JSON || "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+}
+function isBotId(id) { return /^bot_(0[1-9]|1[0-3])$/.test(id); }
+function botConfig(env, id) {
+  if (!AGENT_IDS.includes(id) && !isBotId(id)) return null;
+  const value = bots(env)[id];
   return value && typeof value.token === "string" && value.token &&
     typeof value.webhook_secret === "string" &&
-    /^[A-Za-z0-9_-]{1,256}$/.test(value.webhook_secret)
+    /^[A-Za-z0-9_-]{32,256}$/.test(value.webhook_secret)
     ? value : null;
+}
+function assignedAgent(env, botId) {
+  const map = assignments(env);
+  return AGENT_IDS.find(role => map[role] === botId) || (AGENT_IDS.includes(botId) ? botId : null);
+}
+function botForAgent(env, agentId) {
+  const mapped = assignments(env)[agentId];
+  return botConfig(env, mapped || agentId);
 }
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -44,7 +59,7 @@ async function api(token, method, payload) {
   return data.result;
 }
 export async function sendAgentMessage(env, slug, chatId, message) {
-  const config=botConfig(env,slug);
+  const config=botForAgent(env,slug);
   if(!config) {
     if(env.TELEGRAM_BOT_TOKEN) {
       const response=await fetch("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/sendMessage",{
@@ -115,8 +130,8 @@ async function personalAgentChat(env, slug, userId, chatId, updateId, text) {
   const rows = await env.DB.prepare("SELECT role,content FROM agent_chat_messages WHERE agent_id=? AND user_id=? AND chat_id=? ORDER BY created_at DESC LIMIT 16")
     .bind(slug, userId, chatId).all();
   const history = (rows.results || []).reverse().map(row => ({ role: row.role, content: row.content }));
-  const system = PERSONAL_AGENT_PROMPTS[slug] +
-    " You are one of 13 distinct specialist agents in NVIDIA Agent Arena. This is a private one-to-one conversation with the user. Answer directly and conversationally. Do not claim other agents were contacted unless the user explicitly starts a /mission. Distinguish verified facts from hypotheses. Never invent sources, tool use, execution, or results. Keep answers concise and useful.";
+  const system = (PERSONAL_AGENT_PROMPTS[slug] || "You are a private NVIDIA Agent Arena assistant. Your specialist identity has not yet been assigned; do not claim a specialist role.") +
+    " This is a private one-to-one conversation with the user. Answer directly and conversationally. Do not claim other agents were contacted unless the user explicitly starts a /mission. Distinguish verified facts from hypotheses. Never invent sources, tool use, execution, or results. Keep answers concise and useful.";
   let answer;
   try {
     const response = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
@@ -166,12 +181,15 @@ export async function handleAgentWebhook(request, env, slug, ctx) {
     try { await api(config.token, "sendMessage", { chat_id: chatId, text: "Please keep each message under 5,000 characters." }); } catch {}
     return json({ ok: true });
   }
+  const role = assignedAgent(env, slug);
+  const chatAgentId = role || slug;
   if (/^\/(start|help)(?:@\w+)?$/i.test(text)) {
     try {
       await api(config.token, "sendMessage", {
         chat_id: chatId,
-        text: "You are chatting privately with " + slug.replace(/_/g, " ") +
-          ". Send a normal message for a one-to-one reply. Use /mission followed by a task to launch the full 13-agent Arena. Use /status to inspect agent presence and /clear to erase this agent's saved chat history."
+        text: role
+          ? "This bot is currently assigned to " + role.replace(/_/g, " ") + ". Send a normal message for a private reply. Use /mission followed by a task to launch the 13-agent Arena."
+          : "This bot is registered but has no specialist identity yet. Send a normal message to chat with the general Arena assistant. A specialist role can be assigned later."
       });
     } catch {}
     return json({ ok: true });
@@ -193,19 +211,23 @@ export async function handleAgentWebhook(request, env, slug, ctx) {
   }
   if (/^\/clear(?:@\w+)?$/i.test(text)) {
     await env.DB.prepare("DELETE FROM agent_chat_messages WHERE agent_id=? AND user_id=? AND chat_id=?")
-      .bind(slug, userId, chatId).run();
+      .bind(chatAgentId, userId, chatId).run();
     try { await api(config.token, "sendMessage", { chat_id: chatId, text: "This agent's private chat history has been cleared." }); } catch {}
     return json({ ok: true, cleared: true });
   }
   const mission = text.match(/^\/mission(?:@\w+)?(?:\s+([\s\S]+))?$/i);
   if (!mission) {
-    const work = personalAgentChat(env, slug, userId, chatId,
+    const work = personalAgentChat(env, chatAgentId, userId, chatId,
       Number.isSafeInteger(update.update_id) ? String(update.update_id) : "", text);
     if (ctx && typeof ctx.waitUntil === "function") {
       ctx.waitUntil(work.catch(() => {}));
       return json({ ok: true, accepted: true, mode: "personal_chat" });
     }
     return work;
+  }
+  if (!role) {
+    try { await api(config.token, "sendMessage", { chat_id: chatId, text: "This bot has no specialist identity assigned yet. You can use private chat now; /mission becomes available after an identity is assigned." }); } catch {}
+    return json({ ok: true, mission_blocked: "identity_unassigned" });
   }
   const task = (mission[1] || "").trim();
   if (!task) {
@@ -255,7 +277,8 @@ export async function handleAgentInternal(request,env,url) {
   if(request.method==="POST" && url.pathname==="/internal/agents/register") {
     const configured=bots(env), results=[], tokenOwners=new Map(), secretOwners=new Map();
     let configuredCount=0, registeredCount=0, failedCount=0;
-    for(const slug of AGENT_IDS) {
+    const entries=Object.keys(configured).filter(id=>AGENT_IDS.includes(id)||isBotId(id)).sort();
+    for(const slug of entries) {
       const hasEntry=Object.prototype.hasOwnProperty.call(configured,slug);
       const c=botConfig(env,slug), now=Date.now();
       if(!hasEntry) {
@@ -298,8 +321,8 @@ export async function handleAgentInternal(request,env,url) {
     }
     return json({
       ok:configuredCount>0 && failedCount===0 && registeredCount===configuredCount,
-      configured:configuredCount,registered:registeredCount,pending:AGENT_IDS.length-configuredCount,
-      failed:failedCount,total:AGENT_IDS.length,agents:results
+      configured:configuredCount,registered:registeredCount,pending:Math.max(0,13-configuredCount),
+      failed:failedCount,total:13,agents:results
     });
   }
   if(request.method==="POST" && url.pathname==="/internal/agents/event") {
