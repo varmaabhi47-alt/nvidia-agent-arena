@@ -62,7 +62,7 @@ async function legacyTopicThread(env, slug, chatId) {
     const row = await env.DB.prepare(
       "SELECT thread_id FROM arena_topics WHERE chat_id=? AND slug=?"
     ).bind(String(chatId), slug).first();
-    return row && Number.isSafeInteger(Number(row.thread_id)) ? Number(row.thread_id) : null;
+    return row && Number.isSafeInteger(Number(row.thread_id)) && Number(row.thread_id) > 0 ? Number(row.thread_id) : null;
   } catch {
     // The legacy bot may not have run /setup_topics yet; fall back to its main chat.
     return null;
@@ -93,6 +93,10 @@ async function api(token, method, payload) {
   return data.result;
 }
 export async function sendAgentMessage(env, slug, chatId, message) {
+  const assignmentCheck = validateAssignments(env);
+  if (!assignmentCheck.ok) {
+    throw new Error("Invalid agent bot assignment configuration: " + assignmentCheck.reason);
+  }
   const config=botForAgent(env,slug);
   if(!config) {
     if(env.TELEGRAM_BOT_TOKEN) {
