@@ -1,11 +1,17 @@
-from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn
-from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents
-from .research import format_research_context
+import json
+import os
+import tempfile
+from .agents import DIVISIONS, ROLE_ALIASES, ROLES, run_agent_turn, repair_agent_response, _extract_json_object
+from .engine import execute, normalize_task_proposals, resolve_initial_agents, expand_recipients, ACTIVE_ROLES, required_specialists, order_initial_agents, _is_repetitive_contribution, append_verbatim_evidence
+from .research import (format_research_context, search_papers, retrieve_abstract_passages, extract_research_gaps, rank_gap_method_candidates, format_gap_research_context, infer_research_field, discover_cross_field_candidates, format_cross_field_context, audit_transfer_prior_art, format_transfer_prior_art_context)
+from .evidence import audit_citation_evidence
+from .evaluation import audit_metric_claims, audit_transfer_assessments, audit_synthesis_claims, evaluate_report
 from .internet import TOOL_CATALOG, execute_tool_call, _validate_public_https
 from .sandbox import validate_patch
 from .client import NvidiaClient
 import inspect
 from types import SimpleNamespace
+from unittest.mock import patch
 
 
 def test_nvidia_client_single_budgeted_call():
@@ -24,16 +30,389 @@ def test_nvidia_client_single_budgeted_call():
     fake = FakeCompletions()
     instance = NvidiaClient.__new__(NvidiaClient)
     instance.client = SimpleNamespace(chat=SimpleNamespace(completions=fake))
-    result = instance.chat("test-model", "system", "user", 1000, 0.2, reasoning_budget=200)
+    result = instance.chat("test-model", "Return ONLY compact valid JSON", "user", 1000, 0.2, reasoning_budget=200)
     assert fake.calls == 1, "one client invocation must equal one NVIDIA API call"
     assert result["finish_reason"] == "length"
     assert len(result["attempts"]) == 1 and result["retry_count"] == 0
     assert fake.kwargs["max_tokens"] == 1000
     assert fake.kwargs["extra_body"]["reasoning_budget"] == 200
+    assert fake.kwargs["response_format"] == {"type": "json_object"}
+
+
+
+def test_pydantic_client_single_budgeted_call():
+    import openai
+    import pydantic_ai
+    from pydantic_ai.models import openai as pydantic_openai
+    from pydantic_ai.profiles import openai as pydantic_profiles
+    import importlib
+    openai_compatible = importlib.import_module("pydantic_ai.providers.openai_compatible")
+    calls = {"run": 0, "closed": 0, "settings": None}
+
+    class FakeAsyncOpenAI:
+        def __init__(self, **kwargs):
+            assert kwargs["max_retries"] == 0
+        async def close(self):
+            calls["closed"] += 1
+
+    class FakeAgent:
+        def __init__(self, model, output_type, retries):
+            assert output_type is str and retries == 0
+        async def run(self, user, instructions, model_settings):
+            calls["run"] += 1
+            calls["settings"] = model_settings
+            return SimpleNamespace(
+                output="adapter works",
+                response=SimpleNamespace(finish_reason="stop"),
+                usage=SimpleNamespace(input_tokens=7, output_tokens=3),
+            )
+
+    with patch.object(openai, "AsyncOpenAI", FakeAsyncOpenAI):
+        with patch.object(pydantic_ai, "Agent", FakeAgent):
+            with patch.object(pydantic_openai, "OpenAIChatModel", lambda *a, **k: object()):
+                with patch.object(pydantic_profiles, "OpenAIModelProfile", lambda **k: object()):
+                    with patch.object(openai_compatible, "OpenAICompatibleProvider", lambda *a, **k: object()):
+                        from .pydantic_client import NvidiaPydanticClient
+                        client = NvidiaPydanticClient("test-key", "https://example.invalid/v1")
+                        result = client.chat("test-model", "Return ONLY compact valid JSON", "user", 700, 0.1, reasoning_budget=128)
+
+    assert calls["run"] == 1 and calls["closed"] == 1
+    assert result["text"] == "adapter works"
+    assert result["prompt_tokens"] == 7
+    assert result["completion_tokens"] == 3
+    assert result["retry_count"] == 0 and len(result["attempts"]) == 1
+    assert calls["settings"]["max_tokens"] == 700
+    assert calls["settings"]["extra_body"]["reasoning_budget"] == 128
+    assert calls["settings"]["extra_body"]["response_format"] == {"type": "json_object"}
+
+
+def test_verbatim_citation_evidence_audit():
+    report = {
+        "research": {"papers": [{
+            "title": "Example paper", "abstract": "A robust method improves retrieval accuracy under distribution shift.",
+            "url": "https://example.org/paper"
+        }]},
+        "conversation": [{
+            "from": "science_intelligence", "status": "ok",
+            "text": 'The method improves retrieval. Evidence [R1]: "A robust method improves retrieval accuracy under distribution shift."'
+        }],
+        "final_summary": {"status": "ok", "text": "The claim is supported by the abstract."}
+    }
+    audit = audit_citation_evidence(report)
+    assert audit["passed"] and audit["valid_excerpts"] == 1
+    report["conversation"][0]["text"] = 'The method improves retrieval [R1].'
+    audit = audit_citation_evidence(report)
+    assert not audit["passed"] and audit["missing_excerpts"]
+    report["conversation"][0]["text"] = 'Evidence [R1]: "A completely fabricated sentence about the method."'
+    audit = audit_citation_evidence(report)
+    assert not audit["passed"] and audit["invalid_excerpts"]
+
+
+
+def test_report_quality_gates():
+    base = {
+        "coordination": {"directly_addressed": ["science_intelligence", "red_team"]},
+        "conversation": [
+            {"from": "science_intelligence", "status": "ok", "text": "Evidence [R1]: \"A robust method improves retrieval accuracy under distribution shift.\""},
+            {"from": "red_team", "status": "error", "text": "Could not complete."},
+        ],
+        "research": {"papers": [{"abstract": "A robust method improves retrieval accuracy under distribution shift."}]},
+        "final_summary": {"status": "ok", "text": "The proposed system targets 95% accuracy; this is a target, not a measured result."},
+        "task_board": [], "limits": {"max_calls": 16}, "calls_attempted": 2,
+        "internet_tools": {"calls_used": 0, "max_calls": 12},
+    }
+    report = evaluate_report(base)
+    assert not report["checks"]["agent_participation"]["passed"]
+    assert report["checks"]["agent_participation"]["missing_or_failed_agents"] == ["red_team"]
+    assert report["checks"]["unverified_metric_claims"]["passed"]
+    assert report["checks"]["mission_call_budget"]["calls_attempted"] == 2
+    base["final_summary"]["text"] = "The system achieves 95% accuracy."
+    metric_audit = audit_metric_claims(base)
+    assert not metric_audit["passed"] and "95% accuracy" in metric_audit["flagged_claims"][0]
+    base["final_summary"]["text"] = "The system targets 95% accuracy; this is not measured."
+    assert audit_metric_claims(base)["passed"]
+    base["final_summary"]["text"] = "We searched the literature and Barrett (2019) proves five-sigma significance at p < 0.01."
+    synthesis_audit = audit_synthesis_claims(base)
+    assert not synthesis_audit["bibliography_passed"]
+    assert not synthesis_audit["statistical_threshold_passed"]
+    assert not synthesis_audit["internet_search_claim_passed"]
+    base["final_summary"]["text"] = "The Born-rule 50% success baseline is expected; an attenuated laser is a single-photon source."
+    science_audit = audit_synthesis_claims(base)
+    assert not science_audit["scientific_sanity_passed"]
+    assert len(science_audit["scientific_sanity_flags"]) >= 2
+
+
+
+def test_json_extractor_handles_braces_inside_strings():
+    raw = """```json
+{"message":"brace } inside string","to":[]}
+```"""
+    assert _extract_json_object(raw) == {"message": "brace } inside string", "to": []}
+    assert _extract_json_object('{"message":"truncated"') is None
+
+
+def test_agent_protocol_rejects_truncated_json():
+    class FakeClient:
+        def __init__(self, text):
+            self.text = text
+        def chat(self, *args, **kwargs):
+            return {"text": self.text, "finish_reason": "length", "attempts": [{"attempt": 1}]}
+    valid = json.dumps({"message": "Specific finding.", "to": [], "tool_calls": [], "tasks": [],
+                        "code_patch": "", "transfer_assessments": []})
+    parsed = run_agent_turn(FakeClient(valid), "science_intelligence", "Test task", [], "fake", 700)
+    assert parsed["protocol_valid"] and parsed["message"] == "Specific finding."
+    truncated = run_agent_turn(FakeClient('{"message":"partial","to":["red_team"],"tasks":['),
+                               "science_intelligence", "Test task", [], "fake", 500)
+    assert not truncated["protocol_valid"]
+
+
+def test_engine_inference_telemetry():
+    from . import engine
+    class FakeTransport:
+        def __init__(self):
+            self.requested_token_caps = []
+        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None):
+            self.requested_token_caps.append(max_tokens)
+            if "final-only Integration Synthesizer" in system:
+                text = "FINAL_SYNTHESIS_OK"
+            else:
+                text = json.dumps({"message": "Concrete finding.", "to": [], "tool_calls": [],
+                                   "tasks": [], "code_patch": "", "transfer_assessments": []})
+            return {"text": text, "latency_seconds": 0.01, "prompt_tokens": 10,
+                    "completion_tokens": 20, "retry_count": 0, "finish_reason": "stop"}
+    models = {role: "fake-model" for role in (*ROLES, "judge")}
+    original_cwd = os.getcwd()
+    try:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            os.chdir(temp_dir)
+            with patch.object(engine, "search_papers", return_value={"papers": [], "errors": []}), \
+                 patch.object(engine, "extract_research_gaps", return_value=[]), \
+                 patch.object(engine, "search_gap_followups", return_value={"papers": [], "searches": [], "errors": []}), \
+                 patch.object(engine, "discover_cross_field_candidates", return_value=[]), \
+                 patch.object(engine, "audit_transfer_prior_art", return_value=[]), \
+                 patch.object(engine, "retrieve_abstract_passages", return_value=[]):
+                transport = FakeTransport()
+                report = engine.execute(transport, "Run telemetry regression", models, max_calls=6, max_tokens=1600)
+    finally:
+        os.chdir(original_cwd)
+    metrics = report["inference_metrics"]
+    assert report["calls_attempted"] == 5
+    assert metrics["requests_attempted"] == 5 and metrics["requests_succeeded"] == 5
+    assert metrics["requests_failed"] == 0 and metrics["retry_count"] == 0
+    assert metrics["prompt_tokens"] == 50 and metrics["completion_tokens"] == 100
+    assert metrics["total_tokens"] == 150 and metrics["max_concurrency"] == 1
+    assert report["quality_diagnostics"]["checks"]["mission_call_budget"]["calls_attempted"] == 5
+    assert report["calls_attempted"] == metrics["requests_attempted"] == len(transport.requested_token_caps)
+    # The configured inference budget is now 1600 tokens per call.
+    assert max(transport.requested_token_caps[:-1]) <= 1600
+    assert transport.requested_token_caps[-1] == 1600
+    assert max(transport.requested_token_caps) <= 1600
+    assert report["call_accounting"]["matches"]
+
+
+def test_gap_driven_research_planning():
+    primary = [{
+        "title": "Sparse retrieval under domain shift",
+        "abstract": "Sparse retrieval improves document search. However, robustness under domain shift remains challenging because vocabulary changes reduce recall."
+    }]
+    gaps = extract_research_gaps(primary)
+    assert len(gaps) == 1 and gaps[0]["gap_id"] == "G1"
+    assert gaps[0]["source_reference"] == "R1"
+    assert gaps[0]["evidence_level"] == "abstract_only"
+    candidates = [
+        {"title": "Domain adaptation for retrieval", "abstract": "Methods improve robustness under domain shift and vocabulary changes."},
+        {"title": "Image generation", "abstract": "A diffusion model creates images from text."},
+    ]
+    ranked = rank_gap_method_candidates(gaps[0], candidates)
+    assert ranked and ranked[0]["paper_index"] == 1
+    assert ranked[0]["status"] == "candidate_match_requires_human_or_agent_review"
+    context = format_gap_research_context(gaps, [{"gap_id": "G1", "candidate_papers": [{"reference": "R2", "score": 0.4}]}])
+    assert "G1" in context and "[R2]" in context
+    assert extract_research_gaps([{"abstract": "This paper presents a useful approach for document retrieval."}]) == []
+
+
+
+def test_cross_field_transfer_triage():
+    source = [{
+        "title": "Clinical cancer diagnosis from patient records",
+        "abstract": "Clinical cancer diagnosis uses patient records. However, robust tumor detection remains challenging because clinical datasets are small."
+    }]
+    gaps = extract_research_gaps(source)
+    assert gaps and infer_research_field(source[0])["field"] == "biomedical"
+    followups = [
+        {
+            "reference": "R2",
+            "title": "Robot control and sensor fusion for autonomous systems",
+            "abstract": "Robot control and sensor fusion offer robust models for small clinical datasets."
+        },
+        {
+            "reference": "R3",
+            "title": "Clinical methods for robust tumor detection",
+            "abstract": "Clinical tumor detection methods improve diagnosis on small patient datasets."
+        },
+    ]
+    candidates = discover_cross_field_candidates(gaps, source, followups)
+    assert candidates
+    assert candidates[0]["source_field"] == "biomedical"
+    assert candidates[0]["method_field"] == "engineering_robotics"
+    assert candidates[0]["status"] == "hypothesis_to_investigate"
+    assert candidates[0]["validation_required"]
+    assert all(item["method_field"] != item["source_field"] for item in candidates)
+    context = format_cross_field_context(candidates)
+    assert "not discoveries" in context and "mechanism" in context
+    assert discover_cross_field_candidates(gaps, source, [followups[1]]) == []
+
+
+
+def test_transfer_prior_art_screen():
+    source = [{
+        "reference": "R1",
+        "title": "Clinical cancer diagnosis from patient records",
+        "abstract": "Clinical cancer diagnosis uses patient records. However, robust tumor detection remains challenging because clinical datasets are small."
+    }]
+    gap = extract_research_gaps(source)
+    method = {
+        "reference": "R2",
+        "title": "Robot control and sensor fusion for autonomous systems",
+        "abstract": "Robot control and sensor fusion offer robust models for small clinical datasets."
+    }
+    related = {
+        "reference": "R3",
+        "title": "Sensor fusion methods for clinical tumor detection",
+        "abstract": "Sensor fusion improves clinical tumor detection by combining noisy measurements."
+    }
+    candidate = discover_cross_field_candidates(gap, source, [method])
+    assert candidate
+    audit = audit_transfer_prior_art(candidate, gap, source + [method, related])
+    assert audit[0]["status"] == "possible_prior_art_found_in_retrieved_corpus"
+    assert audit[0]["possible_related_work"][0]["reference"] == "R3"
+    assert audit[0]["novelty_claim_allowed"] is False
+    rendered = format_transfer_prior_art_context(audit)
+    assert "does NOT establish novelty" in rendered
+    clean = audit_transfer_prior_art(candidate, gap, source + [method])
+    assert clean[0]["status"] == "no_lexical_prior_art_match_in_retrieved_corpus"
+    assert clean[0]["scope"] == "retrieved_corpus_only_not_exhaustive"
+
+
+
+
+def test_mechanism_transfer_assessment_gate():
+    candidate = {"gap_id": "G1", "source_reference": "R1", "method_reference": "R2"}
+    report = {"research": {"cross_field_candidates": [candidate]}, "conversation": []}
+    audit = audit_transfer_assessments(report)
+    assert not audit["passed"] and audit["missing_or_incomplete"][0]["missing_fields"] == ["structured_assessment_missing"]
+    assessment = {
+        "gap_id": "G1", "method_reference": "R2",
+        "mechanism": "Sensor fusion weights independent noisy measurements to reduce variance.",
+        "assumptions": ["Errors are not perfectly correlated."],
+        "variables": ["x_i: individual noisy measurements", "w_i: normalized fusion weights", "sigma_i: measurement standard deviations"],
+        "governing_equations": ["x_fused = sum(w_i * x_i)", "sum(w_i) = 1"],
+        "derivation_steps": ["Normalize weights", "Compute weighted estimate", "Compare variance with the baseline"],
+        "dimensional_consistency": "All x_i and x_fused values share the same measurement units; weights are dimensionless.",
+        "boundary_conditions": "Weights are nonnegative, sum to one, and measurement variances are finite.",
+        "target_domain_constraints": ["Clinical measurements have different noise distributions."],
+        "predicted_effect": "Lower variance in the target estimate.",
+        "falsification_test": "Compare fused and baseline estimates on a held-out cohort.",
+        "failure_criteria": "No improvement or worse calibration than baseline.",
+        "prior_art_status": "possible_prior_art_found_in_retrieved_corpus",
+        "evidence_refs": ["R1", "R2"], "confidence": "low",
+    }
+    report["conversation"] = [{"from": "mechanism_engineer", "transfer_assessments": [assessment]}]
+    audit = audit_transfer_assessments(report)
+    assert audit["passed"] and audit["assessed_count"] == 1
+    assessment["failure_criteria"] = ""
+    audit = audit_transfer_assessments(report)
+    assert not audit["passed"] and "failure_criteria" in audit["missing_or_incomplete"][0]["missing_fields"]
+    assessment["failure_criteria"] = "No improvement over baseline."
+    assessment["evidence_refs"] = ["R1"]
+    audit = audit_transfer_assessments(report)
+    assert not audit["passed"] and "evidence_refs_must_include_source_and_method" in audit["missing_or_incomplete"][0]["missing_fields"]
+
+
+def test_quality_benchmark_fixture():
+    with open("eval/quality_benchmark.jsonl", encoding="utf-8") as handle:
+        cases = [json.loads(line) for line in handle if line.strip()]
+    ids = {case["id"] for case in cases}
+    required_ids = {
+        "participation_all_success", "participation_one_failed", "metric_target",
+        "metric_achieved_unverified", "metric_estimate", "metric_no_number",
+    }
+    # The benchmark is extensible: new regression cases must not break this baseline check.
+    assert len(cases) >= len(required_ids)
+    assert required_ids <= ids
+
+
+def test_ranked_abstract_passage_retrieval():
+    papers = [
+        {"title": "A", "abstract": "Neural retrieval improves document ranking. This paper studies image compression methods."},
+        {"title": "B", "abstract": "Retrieval systems use sparse indexing for document search."},
+    ]
+    passages = retrieve_abstract_passages("neural retrieval document ranking", papers)
+    assert passages
+    assert passages[0]["reference"] == "R1"
+    assert passages[0]["passage_id"].startswith("R1-P")
+    assert "retrieval" in passages[0]["text"].lower()
+    assert all(item["evidence_level"] == "abstract_only" for item in passages)
+    context = format_research_context({"papers": papers, "retrieved_passages": passages})
+    assert "Retrieved abstract passages" in context and "[R1-P1]" in context
+
+
+
+def test_role_aware_agent_protocol_repair():
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+        def chat(self, model, system, user, max_tokens, temperature, reasoning_budget=None):
+            self.calls.append((model, system, user, max_tokens))
+            return {"text": json.dumps({
+                "message": "A concise repaired finding.",
+                "to": ["verification_engineer"],
+                "tasks": [], "tool_calls": [], "code_patch": "",
+                "transfer_assessments": [],
+            }), "finish_reason": "stop", "prompt_tokens": 20,
+                   "completion_tokens": 18, "latency_seconds": 0.1}
+    client = FakeClient()
+    result = repair_agent_response(client, "mechanism_engineer", '{"message":"partial', "model-x", 500)
+    assert result["protocol_valid"] and result["repaired"]
+    assert result["message"] == "A concise repaired finding."
+    assert result["to"] == ["verification_engineer"]
+    assert "mechanism_engineer" in client.calls[0][1]
+    assert client.calls[0][3] <= 350
+
+
+def test_deterministic_evidence_attachment():
+    papers = [{
+        "title": "Example",
+        "abstract": "A robust method improves retrieval accuracy under distribution shift. Independent evaluation confirms calibration across multiple datasets.",
+    }]
+    text = append_verbatim_evidence("The paper reports a retrieval method [R1-P1].", papers)
+    assert 'Evidence [R1]: "A robust method improves retrieval accuracy under distribution shift."' in text
+    report = {
+        "research": {"papers": papers},
+        "conversation": [{"from": "science_intelligence", "status": "ok", "text": text}],
+        "final_summary": {"status": "ok", "text": ""},
+    }
+    audit = audit_citation_evidence(report)
+    assert audit["passed"] and audit["checked_excerpts"] == 1
+
 
 
 def run_tests():
     test_nvidia_client_single_budgeted_call()
+    test_pydantic_client_single_budgeted_call()
+    test_verbatim_citation_evidence_audit()
+    test_json_extractor_handles_braces_inside_strings()
+    test_agent_protocol_rejects_truncated_json()
+    test_engine_inference_telemetry()
+    test_ranked_abstract_passage_retrieval()
+    test_role_aware_agent_protocol_repair()
+    test_deterministic_evidence_attachment()
+    test_report_quality_gates()
+    test_quality_benchmark_fixture()
+    test_gap_driven_research_planning()
+    test_cross_field_transfer_triage()
+    test_transfer_prior_art_screen()
+    test_mechanism_transfer_assessment_gate()
     expected = {
         "mission_commander", "chief_engineer", "requirements_challenger",
         "first_principles_engineer", "science_intelligence", "mechanism_engineer",
@@ -47,9 +426,19 @@ def run_tests():
     assert sorted(role for members in DIVISIONS.values() for role in members) == sorted(ROLES)
     assert "question requirements" in open("arena/agents.py", encoding="utf-8").read()
     engine_source = open("arena/engine.py", encoding="utf-8").read()
-    assert "task_board" in engine_source and "while pending" in engine_source
+    assert "task_board" in engine_source and "while calls_used < max_calls - 2" in engine_source
     assert "max_calls - 2" in engine_source and "build_deterministic_synthesis" in engine_source
-    assert inspect.signature(execute).parameters["max_calls"].default == 50
+    assert inspect.signature(execute).parameters["max_calls"].default == 12
+    ordered = order_initial_agents("Investigate a scientific research question", list(ACTIVE_ROLES))
+    assert "verification_engineer" in ordered[:10] and "red_team" in ordered[:10]
+    duplicate = "The proposed mechanism requires independent measurements, calibration controls, preregistered criteria, and replication across separate test environments."
+    assert _is_repetitive_contribution(duplicate, [{"from": "science_intelligence", "status": "ok", "text": duplicate}])
+    assert not _is_repetitive_contribution("A distinct falsification experiment tests the competing causal mechanism using an independent baseline.", [])
+    try:
+        execute(None, "Reject an over-budget run", {}, max_calls=50, max_tokens=500)
+        raise AssertionError("mission budgets above 16 must be rejected")
+    except ValueError:
+        pass
     assert "owned_tasks" in inspect.signature(run_agent_turn).parameters
     assert "research_context" in inspect.signature(run_agent_turn).parameters
     assert "arXiv" in format_research_context({"papers":[{"title":"Example","source":"arXiv","url":"https://arxiv.org/abs/1234"}]})
@@ -93,8 +482,16 @@ def run_tests():
     assert accepted[0]["owner"] == "test_engineer" and accepted[0]["priority"] == "high"
     assert len(legacy) == 1 and legacy[0]["owner"] == "red_team" and legacy[0]["priority"] == "normal"
     assert normalize_task_proposals([proposals[0]], "mission_commander", accepted) == []
-    assert "default=1800" in open("arena/cli.py", encoding="utf-8").read()
-    safe_diff = "diff --git a/arena/example.py b/arena/example.py\n--- a/arena/example.py\n+++ b/arena/example.py\n@@ -1 +1 @@\n-old\n+new\n"
+    cli_source = open("arena/cli.py", encoding="utf-8").read()
+    assert "choices=(6, 10, 12, 16), default=12" in cli_source
+    assert 'run.add_argument("--max-tokens", type=int, default=500)' in cli_source
+    safe_diff = """diff --git a/arena/example.py b/arena/example.py
+--- a/arena/example.py
++++ b/arena/example.py
+@@ -1 +1 @@
+-old
++new
+"""
     assert validate_patch(safe_diff) == ["arena/example.py"]
     mismatched_diff_header = safe_diff.replace("diff --git a/arena/example.py b/arena/example.py", "diff --git a/../escape.py b/../escape.py")
     try:
@@ -120,13 +517,26 @@ def run_tests():
     print("PASS: duplicate, malformed and oversized task proposals are filtered")
     print("PASS: assigned work packages are passed to specialist agents")
     print("PASS: no mandatory rounds or per-agent turn quota")
-    print("PASS: 50-call default and extended 100/200/500 ceilings")
+    print("PASS: 12-call default, hard 16-call ceiling and bounded per-request token output")
     print("PASS: bounded public-paper retrieval module and source-context formatting")
     print("PASS: safe read-only internet tool catalog and URL/tool validation")
     print("PASS: deterministic mission quality diagnostics and citation-integrity regression tests")
+    print("PASS: cited paper excerpts must match retrieved abstract text exactly")
+    print("PASS: ranked abstract passage retrieval is deterministic and source-linked")
+    print("PASS: report quality gates detect missing agent contributions and unqualified metric claims")
+    print("PASS: six-case JSONL report quality benchmark fixture parses")
+    print("PASS: explicit abstract gaps generate bounded targeted follow-up candidates")
+    print("PASS: cross-field transfer assessments require mechanisms, assumptions, falsifiable tests and source references")
     print("PASS: agent patch path restrictions and unsafe-path rejection")
-    print("PASS: exact NVIDIA API call accounting and explicit reasoning budgets")
-    print("PASS: full specialist swarm starts by default with reserved synthesis recovery")
+    print("PASS: PydanticAI v2 adapter one-run, zero-retry and NVIDIA reasoning-budget contract")
+    print("PASS: hard 16-call ceiling, 12-call default, bounded synthesis tokens and exact request accounting")
+    print("PASS: invalid agent protocol and near-duplicate contributions cannot count as successful work")
+    print("PASS: independent verification and red-team reviewers are scheduled within the call budget")
+    print("PASS: scientific sanity gates flag unsupported quantum baselines and photon-source claims")
+    print("PASS: exact NVIDIA API call accounting, per-agent token/latency telemetry and pre-evaluation counters")
+    print("PASS: truncated specialist JSON is rejected; compact structured outputs are parsed")
+    print("PASS: synthesis source, live-search and sigma/p-value claims are audited")
+    print("PASS: bounded specialist scheduling reserves protocol-repair and synthesis capacity")
     print("PASS: offline self-test (no NVIDIA API calls)")
 
 

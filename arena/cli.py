@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import sys
 from .config import load_config
@@ -20,9 +21,12 @@ def main():
     commands.add_parser("models")
     run = commands.add_parser("run")
     run.add_argument("task")
-    run.add_argument("--max-calls", type=int, choices=(6, 10, 12, 16, 50, 100, 200, 500), default=50)
-    run.add_argument("--max-tokens", type=int, default=1800)
+    run.add_argument("--max-calls", type=int, choices=(6, 10, 12, 16), default=12)
+    run.add_argument("--max-tokens", type=int, default=500)
     run.add_argument("--auto-model", action="store_true", help="Use the default NVIDIA model or ARENA_MODEL override without a discovery request")
+    run.add_argument("--client-backend", choices=("openai", "pydantic_ai"),
+                     default=os.getenv("ARENA_CLIENT_BACKEND", "openai"),
+                     help="Inference transport; OpenAI SDK remains the default")
     args = parser.parse_args()
 
     if args.command == "selftest":
@@ -33,8 +37,12 @@ def main():
     cfg = load_config()
     if not cfg.api_key:
         sys.exit("NVIDIA_API_KEY is missing. Add it as a GitHub Actions secret or to local .env; never paste it into chat.")
-    from .client import NvidiaClient
-    client = NvidiaClient(cfg.api_key, cfg.base_url)
+    if args.command == "models" or args.client_backend == "openai":
+        from .client import NvidiaClient
+        client = NvidiaClient(cfg.api_key, cfg.base_url)
+    else:
+        from .pydantic_client import NvidiaPydanticClient
+        client = NvidiaPydanticClient(cfg.api_key, cfg.base_url)
 
     if args.command == "models":
         for model in client.client.models.list().data:
@@ -64,9 +72,16 @@ def main():
     else:
         print("No additional work packages were proposed.")
     print("\nCalls attempted:", report["calls_attempted"])
+    print("Inference metrics:", json.dumps(report.get("inference_metrics", {}), ensure_ascii=False))
     print("Duration:", report["duration_seconds"], "seconds")
     print("Conversation ended:", report["coordination"]["stop_reason"])
+    print("Quality diagnostics:", json.dumps(report.get("quality_diagnostics", {}), ensure_ascii=False))
     print("Full transcript/report:", report["report_file"])
+    failed = report.get("quality_diagnostics", {}).get("failed_checks", [])
+    if failed:
+        print("MISSION QUALITY GATE: FAILED — " + ", ".join(failed), file=sys.stderr)
+        sys.exit(2)
+    print("MISSION QUALITY GATE: PASSED")
 
 if __name__ == "__main__":
     main()

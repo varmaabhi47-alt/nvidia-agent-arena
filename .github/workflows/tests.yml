@@ -2,28 +2,34 @@ name: NVIDIA Agent Arena
 
 on:
   push:
-    branches: [main]
+    branches: [main, integration/pr6-pr7-arena]
   pull_request:
-    branches: [main]
+    branches: [main, feature/evidence-grounding-gates, integration/pr6-pr7-reconciled]
   workflow_dispatch:
     inputs:
       task:
         description: "What should the research team investigate?"
         required: true
         type: string
-        default: "Investigate a difficult problem, identify research leads, challenge assumptions, and propose falsifiable tests."
+        # No generic default: require a specific user-supplied research question.
       max_calls:
         description: "Hard ceiling for total NVIDIA calls, including final summary"
         required: true
         type: choice
-        options: ["50", "100", "200", "500", "16", "12", "10", "6"]
-        default: "50"
+        options: ["16", "12", "10", "6"]
+        default: "12"
       max_tokens:
         description: "Maximum output tokens per call"
         required: true
         type: choice
         options: ["250", "500", "700"]
         default: "500"
+      client_backend:
+        description: "Inference transport for the live team run"
+        required: true
+        type: choice
+        options: ["pydantic_ai", "openai"]
+        default: "pydantic_ai"
 
 permissions:
   contents: read
@@ -40,6 +46,16 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m arena.cli selftest
       - run: node --check worker/index.js
+      - run: node --check worker/agent-mesh.js
+      - run: node --test worker/agent-mesh.test.mjs
+      - name: Validate D1 agent mesh migration SQL
+        run: |
+          python - <<'PY'
+          import sqlite3
+          db = sqlite3.connect(':memory:')
+          db.executescript(open('worker/agent-comms-schema.sql', encoding='utf-8').read())
+          print('agent mesh schema SQL: OK')
+          PY
 
   live-arena:
     if: github.event_name == 'workflow_dispatch'
@@ -64,6 +80,7 @@ jobs:
           --auto-model
           --max-calls "${{ inputs.max_calls }}"
           --max-tokens "${{ inputs.max_tokens }}"
+          --client-backend "${{ inputs.client_backend }}"
       - name: Upload full conversation transcript
         if: always()
         uses: actions/upload-artifact@v4

@@ -69,7 +69,7 @@ def verify_report(report_path):
     report = json.loads(Path(report_path).read_text(encoding="utf-8"))
     proposals = report.get("code_change_proposals", [])
     if not proposals:
-        return {"status": "skipped", "reason": "No agent code patch was proposed."}
+        return {"status": "not_applicable", "reason": "No agent code patch was proposed; no patch was available to sandbox-test."}
     proposal = proposals[0]
     patch = proposal.get("patch", "")
     changed_paths = validate_patch(patch)

@@ -66,6 +66,27 @@ jobs:
               raise SystemExit("Worker returned a non-JSON response; inspect the status and response body above.")
           if status < 200 or status >= 300 or not result.get("ok"):
               raise SystemExit("Telegram webhook registration failed; diagnostic response shown above.")
+
+          mesh_url = os.environ["ARENA_WORKER_URL"].rstrip("/") + "/internal/agents/register"
+          mesh_req = urllib.request.Request(
+              mesh_url, data=b"{}", method="POST",
+              headers={"Authorization": "Bearer " + os.environ["TELEGRAM_INTERNAL_SECRET"],
+                       "Content-Type": "application/json", "User-Agent": "NVIDIA-Agent-Arena"}
+          )
+          try:
+              with urllib.request.urlopen(mesh_req, timeout=90) as response:
+                  mesh_status = response.status
+                  mesh_body = response.read(12000).decode("utf-8", "replace")
+          except urllib.error.HTTPError as error:
+              mesh_status = error.code
+              mesh_body = error.read(12000).decode("utf-8", "replace")
+          print("Agent mesh registration:", mesh_status, mesh_body[:10000])
+          try:
+              mesh_result = json.loads(mesh_body)
+          except Exception:
+              raise SystemExit("Agent mesh returned a non-JSON response.")
+          if mesh_status < 200 or mesh_status >= 300 or not mesh_result.get("ok"):
+              raise SystemExit("No agent bot webhooks were registered successfully. Check the configured entries and retry. A partial registration is valid; unconfigured agents remain pending.")
           PY
       - name: Claim one private queued mission
         id: claim
@@ -125,7 +146,7 @@ jobs:
           try:
               process = subprocess.Popen(
                   [sys.executable, "-m", "arena.cli", "run", task,
-                   "--auto-model", "--max-calls", "16", "--max-tokens", "1800"],
+                   "--auto-model", "--max-calls", "16", "--max-tokens", "500", "--client-backend", "pydantic_ai"],
                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
               )
               for line in process.stdout:
@@ -137,10 +158,11 @@ jobs:
                       payload = {
                           "job_id": job_id,
                           "agent": event.get("agent", "agent"),
-                          "text": ("↳ To: " + ", ".join(event.get("to") or ["open team discussion"]) + "\n\n" + event.get("text", "")).strip()
+                          "to": event.get("to") or [],
+                      "text": event.get("text", "")
                       }
                       request = urllib.request.Request(
-                          base + "/internal/telegram/progress",
+                          base + "/internal/agents/event",
                           data=json.dumps(payload).encode(), method="POST",
                           headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
                       )

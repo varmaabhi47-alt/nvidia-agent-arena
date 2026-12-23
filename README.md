@@ -2,6 +2,10 @@
 
 A $0-first, NVIDIA-powered multi-agent engineering organization. It borrows useful operating principles associated with Elon Musk's engineering approach—first-principles reasoning, questioning requirements, deleting unnecessary work, simplifying, accelerating, and automating last—without copying unhealthy work-culture practices. No paid-provider fallback or automatic billing.
 
+## Reliable specialist output
+
+Specialist turns request NVIDIA Chat Completions JSON mode (response_format: {"type": "json_object"}) on both the OpenAI SDK and PydanticAI transports. The application still validates the returned object and rejects incomplete or malformed payloads; JSON mode guarantees JSON formatting only, not conformance to every Arena field or semantic correctness. A response ending at the token limit is not treated as a successful structured contribution unless a complete valid object can be parsed.
+
 ## Fast chat (live streaming)
 
 A lightweight Cloudflare Worker provides a direct, streaming chat interface. It avoids starting a GitHub Actions runner for every ordinary message.
@@ -72,6 +76,16 @@ Every completed mission now receives deterministic process diagnostics in its JS
 
 These are trace-integrity and process checks—not a semantic accuracy score and not proof that an agent's claims are true. They use no extra NVIDIA calls, paid APIs, or external evaluation service. The next step is a curated set of human-reviewed missions to benchmark actual answer quality before adopting a larger evaluation framework.
 
+### Evidence grounding, compact context and inference telemetry
+
+- Every paper-based factual claim must carry an exact excerpt from the corresponding retrieved abstract. The deterministic audit verifies the excerpt is present verbatim; it does not prove semantic entailment or full-text correctness.
+- Synthesis diagnostics flag unsupported author/year references, live-search claims without recorded tool calls, unqualified numeric performance claims, and suspicious sigma/p-value threshold pairings. These are deterministic heuristics, not a complete fact checker.
+- Generic missions without domain-specific terms skip broad paper retrieval to reduce irrelevant results. For model context, the engine ranks abstracts/passages and sends a bounded subset; the full retrieved corpus remains in the JSON report.
+- Specialist prompts use compact protocol payloads and a bounded 900-token completion floor (up to 1,200) so a complete JSON object is more likely to fit. Optional empty arrays may be omitted and are normalized; malformed/truncated objects remain rejected.
+- Final synthesis gets a separate bounded 1,200–1,600-token completion window and a compacted transcript, rather than trying to produce a long report inside the specialist token cap. A shorter 180–260-word synthesis is preferred; deterministic evidence-preserving recovery remains available.
+- Each inference is recorded with agent name, latency, prompt/completion tokens, retry count and failure status. The report also records aggregate totals and execution mode. The current engine remains sequential; parallel execution is not enabled.
+- PydanticAI v2 is available as an optional NVIDIA-compatible transport. The manual GitHub Actions workflow defaults to `pydantic_ai`; select `openai` to compare the original SDK. Both use the same mission call budget and no-retry policy.
+
 ### The five-step engineering discipline
 
 The team is prompted to apply these steps in order when changing a design or process:
@@ -125,10 +139,11 @@ Previous role mentions such as `@literature_scout`, `@lead_researcher`, and `@sk
 
 ## Call limits
 
-- 50 calls (default): at most 49 agent messages plus final synthesis.
-- 100 / 200 / 500: larger hard ceilings.
-- 16 / 12 / 10 / 6: compact runs.
-- A call ceiling is not a target and does not increase NVIDIA's quota. Free-tier model quotas and rate limits vary.
+- 12 calls is the default mission ceiling.
+- 16 calls is the hard maximum supported by the CLI and GitHub issue-chat workflow.
+- 10 or 6 calls are available for compact runs.
+- The ceiling includes specialist requests and final synthesis; it is a limit, not a target.
+- A larger ceiling does not increase NVIDIA's quota. Free-tier model quotas and rate limits vary.
 
 ## Important limitations
 
@@ -148,7 +163,7 @@ Python 3.10+ and an NVIDIA API key are required.
 python -m pip install -r requirements.txt
 cp .env.example .env
 python -m arena.cli selftest
-python -m arena.cli run "Your mission" --auto-model --max-calls 50
+python -m arena.cli run "Your mission" --auto-model --client-backend pydantic_ai
 ```
 
 
