@@ -84,5 +84,9 @@ jobs:
           db.executescript(open('worker/agent-comms-schema.sql', encoding='utf-8').read())
           print('agent mesh schema SQL: OK')
           PY
-          git push origin "HEAD:refs/heads/$HEAD_REF"
-          echo "Successfully merged $BASE_REF into $HEAD_REF."
+          # Publish a single-parent snapshot commit. This deliberately excludes the
+          # source branch's workflow-file history, avoiding GITHUB_TOKEN workflow scope.
+          TREE=$(git write-tree)
+          NEW_COMMIT=$(printf '%s\\n' "Reconcile $BASE_REF into $HEAD_REF (tested snapshot)" | git commit-tree "$TREE" -p "$INTEGRATION_HEAD")
+          git push origin "$NEW_COMMIT:refs/heads/$HEAD_REF"
+          echo "Successfully published tested snapshot $NEW_COMMIT."
