@@ -304,13 +304,13 @@ def evaluate_report(report):
     )
     checks["research_discovery_quality_gate"] = {
         "passed": research_quality_passed,
-        "required_when_indexed_sources_exist": research_quality_required,
+        "required_for_every_research_mission": research_quality_required,
         "indexed_source_count": len(indexed_sources),
         "research_gap_count": len(research_gaps) if isinstance(research_gaps, list) else 0,
         "raw_cross_field_candidate_count": len(cross_field_candidates) if isinstance(cross_field_candidates, list) else 0,
         "validated_candidate_packet_count": packet_count,
         "reason": None if research_quality_passed else (
-            "Research source acquisition failed; no minimum set of three relevant indexed sources was verified."
+            "Research source acquisition failed (fewer than three relevant indexed sources); no explicit research gaps or validated candidate packets can be established."
             if not source_acquisition_passed else
             "Indexed sources exist, but no explicit research gaps and validated candidate packets were produced."
         ),
