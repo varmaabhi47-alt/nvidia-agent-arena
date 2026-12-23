@@ -47,6 +47,7 @@ jobs:
       - run: python -m arena.cli selftest
       - run: node --check worker/index.js
       - run: node --check worker/agent-mesh.js
+      - run: node --test worker/agent-mesh.test.js
       - name: Validate D1 agent mesh migration SQL
         run: |
           python - <<'PY'
