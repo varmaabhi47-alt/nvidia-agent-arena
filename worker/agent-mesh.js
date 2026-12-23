@@ -14,8 +14,8 @@ function bots(env) {
 function assignments(env) {
   try {
     const value = JSON.parse(env.AGENT_BOT_ASSIGNMENTS_JSON || "{}");
-    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-  } catch { return {}; }
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch { return null; }
 }
 function isBotId(id) { return /^bot_(0[1-9]|1[0-3])$/.test(id); }
 function botConfig(env, id) {
@@ -28,6 +28,7 @@ function botConfig(env, id) {
 }
 export function validateAssignments(env) {
   const map = assignments(env);
+  if (!map) return { ok: false, reason: "invalid_assignment_map" };
   const configured = bots(env);
   const owners = new Map();
   for (const [role, botId] of Object.entries(map)) {
@@ -50,8 +51,22 @@ function assignedAgent(env, botId) {
   return AGENT_IDS.find(role => map[role] === botId) || (AGENT_IDS.includes(botId) ? botId : null);
 }
 function botForAgent(env, agentId) {
-  const mapped = assignments(env)[agentId];
+  if (!validateAssignments(env).ok) return null;
+  const map = assignments(env);
+  const mapped = map[agentId];
   return botConfig(env, mapped || agentId);
+}
+async function legacyTopicThread(env, slug, chatId) {
+  if (!env.DB || !AGENT_IDS.includes(slug)) return null;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT thread_id FROM arena_topics WHERE chat_id=? AND slug=?"
+    ).bind(String(chatId), slug).first();
+    return row && Number.isSafeInteger(Number(row.thread_id)) ? Number(row.thread_id) : null;
+  } catch {
+    // The legacy bot may not have run /setup_topics yet; fall back to its main chat.
+    return null;
+  }
 }
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -81,9 +96,12 @@ export async function sendAgentMessage(env, slug, chatId, message) {
   const config=botForAgent(env,slug);
   if(!config) {
     if(env.TELEGRAM_BOT_TOKEN) {
+      const threadId = await legacyTopicThread(env, slug, chatId);
+      const payload = {chat_id:chatId,text:String(message).slice(0,4000),disable_web_page_preview:true};
+      if (threadId !== null) payload.message_thread_id = threadId;
       const response=await fetch("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/sendMessage",{
         method:"POST",headers:{"content-type":"application/json"},
-        body:JSON.stringify({chat_id:chatId,text:String(message).slice(0,4000),disable_web_page_preview:true})
+        body:JSON.stringify(payload)
       });
       if(!response.ok) throw new Error("Legacy Telegram delivery failed.");
       return;
