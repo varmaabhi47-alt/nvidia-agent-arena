@@ -775,7 +775,7 @@ def test_shared_evidence_registry_and_url_query_recovery():
 def test_failed_specialist_recovery_is_targeted_and_budgeted():
     source = open("arena/engine.py", encoding="utf-8").read()
     assert 'if status == "error" and result.get("protocol_valid") is False' in source
-    assert 'pending.append((role, task_id))' in source
+    assert 'pending.appendleft if role == "verification_engineer" else pending.append' in source
     assert 'max_repair_attempts=(' in source
     assert 'protocol_repair_budget' in source
     assert 'transfer-assessment-recovery' in source
