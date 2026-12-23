@@ -801,11 +801,11 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
         # One bounded, separately budget-counted retry for malformed structured output.
         retry_turn_limit = 3 if role in ROLE_ASSESSMENT_MODELS else 2
         if status == "error" and result.get("protocol_valid") is False and turns_by_agent[role] < retry_turn_limit and role not in queued:
-            pending.append((role, task_id))
+            (pending.appendleft if role == "verification_engineer" else pending.append)((role, task_id))
             queued.add(role)
             followup_roles.add(role)
         if status == "error" and "assessment_task_not_completed" in result.get("quality_flags", []) and turns_by_agent[role] < retry_turn_limit and role not in queued:
-            pending.append((role, task_id))
+            (pending.appendleft if role == "verification_engineer" else pending.append)((role, task_id))
             queued.add(role)
             followup_roles.add(role)
 
@@ -858,7 +858,7 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
             })
 
         if (tool_requests or rejected_tool_calls) and role not in queued and turns_by_agent[role] < (3 if role in ROLE_ASSESSMENT_MODELS else 2):
-            pending.append((role, task_id))
+            (pending.appendleft if role == "verification_engineer" else pending.append)((role, task_id))
             queued.add(role)
             followup_roles.add(role)
 
