@@ -511,6 +511,10 @@ def execute(client, task, models, max_calls=16, max_tokens=500):
         try:
             # A bounded completion floor reduces incomplete JSON at the old 500-token default.
             agent_output_tokens = min(4096, max(128, max_tokens))
+            # Systems architecture needs enough room for explicit scope, interfaces,
+            # failure modes and recovery plans; keep the boost local to this role.
+            if role == "systems_architect":
+                agent_output_tokens = min(4096, max(agent_output_tokens, 2048))
             agent_task = task
             agent_research_context = research_context
             expected_candidate_pairs = None
