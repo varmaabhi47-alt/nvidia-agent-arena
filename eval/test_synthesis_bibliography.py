@@ -4,6 +4,47 @@ import unittest
 from arena.evaluation import audit_metric_claims, audit_synthesis_claims
 
 
+class SearchQueryRecoveryTests(unittest.TestCase):
+    def test_normalizer_recovers_terms_from_malformed_wrappers(self):
+        from arena.internet import _normalize_search_query
+        self.assertEqual(_normalize_search_query({"query": "### !!!", "topic": "battery thermal runaway"}), "battery thermal runaway")
+        self.assertEqual(_normalize_search_query('{"query": "AI agents"}'), "query AI agents")
+
+    def test_normalizer_rejects_genuinely_empty_query(self):
+        from arena.internet import _normalize_search_query
+        with self.assertRaisesRegex(ValueError, "missing or too short"):
+            _normalize_search_query({"query": "!!!", "topic": ""})
+
+    def test_scholarly_search_uses_bounded_alternate_query(self):
+        from unittest.mock import patch
+        from arena.internet import search_scholarly_papers
+        calls = []
+        def fake_search(query, per_source=5):
+            calls.append(query)
+            return {"papers": [{"title": "Recovered paper"}] if query == "battery thermal" else [],
+                    "errors": []}
+        with patch("arena.research.search_papers", side_effect=fake_search):
+            result = search_scholarly_papers({"query": "!!!", "topic": "battery thermal"})
+        self.assertEqual(calls, ["battery thermal"])
+        self.assertEqual(len(result["papers"]), 1)
+        self.assertEqual(result["query_recovery_attempts"][-1]["status"], "searched")
+
+    def test_scholarly_search_stops_after_three_grounded_candidates(self):
+        from unittest.mock import patch
+        from arena.internet import search_scholarly_papers
+        calls = []
+        def fake_search(query, per_source=5):
+            calls.append(query)
+            return {"papers": [], "errors": ["no results"]}
+        with patch("arena.research.search_papers", side_effect=fake_search):
+            result = search_scholarly_papers({
+                "query": "!!!", "question": "battery degradation", "topic": "thermal runaway",
+                "search_terms": "cell chemistry"
+            })
+        self.assertLessEqual(len(calls), 3)
+        self.assertEqual(len(result["query_recovery_attempts"]), len(calls))
+
+
 class SynthesisAuditTests(unittest.TestCase):
     def test_url_inside_verbatim_evidence_excerpt_is_not_bibliography(self):
         report = {
@@ -158,6 +199,19 @@ class ResearchGapExtractionTests(unittest.TestCase):
         gate = diagnostics["checks"]["research_discovery_quality_gate"]
         self.assertFalse(gate["passed"])
         self.assertIn("no explicit research gaps", gate["reason"].lower())
+
+    def test_discovery_gate_fails_closed_when_research_returns_no_sources(self):
+        from arena.evaluation import evaluate_report
+        report = {"research": {"papers": [], "research_gaps": [], "cross_field_candidates": [],
+                               "candidate_packets": [], "mandatory_source_acquisition": {
+                                   "tool": "search_scholarly_papers", "result_count": 0,
+                                   "error": "query normalization failed"}},
+                  "conversation": [], "task_board": [], "internet_tools": {}, "limits": {},
+                  "final_summary": {"status": "ok", "text": ""}}
+        checks = evaluate_report(report)["checks"]
+        self.assertFalse(checks["research_source_acquisition"]["passed"])
+        self.assertFalse(checks["research_discovery_quality_gate"]["passed"])
+        self.assertTrue(checks["research_discovery_quality_gate"]["required_when_indexed_sources_exist"])
 
     def test_quality_gate_rejects_raw_candidates_without_validated_packets(self):
         from arena.evaluation import evaluate_report
