@@ -6,7 +6,7 @@ on:
       base_ref:
         description: "Branch to merge into the integration branch"
         required: true
-        default: "feature/evidence-grounding-gates"
+        default: "main"
         type: string
       head_ref:
         description: "Integration branch to update"
