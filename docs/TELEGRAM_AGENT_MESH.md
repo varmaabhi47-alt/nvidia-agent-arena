@@ -2,9 +2,9 @@
 
 The mesh supports 13 Arena roles and can register Telegram bots before their specialist identities are assigned. Use neutral IDs `bot_01` through `bot_13` for initial registration; assign roles later with a separate mapping. Agent-to-agent coordination remains internal to the Arena run: the Python orchestrator selects recipients and places their contributions in the shared transcript; the Worker stores each directed message in D1. Telegram is the user-facing mirror, not the agent transport.
 
-## Create the 13 bots
+## Dedicated bots and the existing NVIDIA LLM bot
 
-Create one bot per role with @BotFather. Use distinct usernames and retain each token privately. Users must open each bot and press **Start** once before that bot can send them private messages.
+Create only the nine dedicated bots you intend to use with @BotFather. The remaining four specialist roles can share the existing NVIDIA LLM bot: its existing private-chat topics provide a separate conversation thread for each role. Leave those four roles out of `AGENT_BOT_ASSIGNMENTS_JSON`; do not reuse one Telegram token across multiple dedicated role assignments. Users must open each dedicated bot and press **Start** once before it can send them private messages.
 
 Required role slugs (exact keys for configuration):
 
@@ -35,7 +35,7 @@ Set `AGENT_BOTS_JSON` as a Worker secret. It may be keyed by neutral IDs (`bot_0
 }
 ```
 
-Repeat for each bot you have created. A neutral bot can provide private general chat immediately; `/mission` is enabled only after that bot receives a specialist identity. Never commit this JSON, paste tokens into issues, or send tokens in ChatGPT. For later identity assignment, add a separate Worker secret named `AGENT_BOT_ASSIGNMENTS_JSON`, mapping role slugs to neutral bot IDs, for example `{\"mission_commander\":\"bot_01\",\"chief_engineer\":\"bot_02\"}`. Leave unassigned roles out of the mapping. Keep the existing `TELEGRAM_ALLOWED_USER_IDS`, `TELEGRAM_INTERNAL_SECRET`, `ARENA_GITHUB_TOKEN`, and D1 binding `DB`. Set `ARENA_RUNNER_REF=integration/pr6-pr7-arena` while testing PR #8. After the integration is merged to `main`, change it to `main`.
+Configure the nine dedicated bots under neutral IDs. A neutral bot can provide private general chat immediately; `/mission` is enabled only after that bot receives a specialist identity. Roles without a dedicated bot use `TELEGRAM_BOT_TOKEN` for outbound delivery, routed to the matching role topic in the existing NVIDIA LLM bot when `/setup_topics` has created those topics. If the role has not been assigned a dedicated bot, keep it out of the assignment map. Never commit this JSON, paste tokens into issues, or send tokens in ChatGPT. For later identity assignment, add a separate Worker secret named `AGENT_BOT_ASSIGNMENTS_JSON`, mapping role slugs to neutral bot IDs, for example `{\"mission_commander\":\"bot_01\",\"chief_engineer\":\"bot_02\"}`. Leave unassigned roles out of the mapping. Keep the existing `TELEGRAM_ALLOWED_USER_IDS`, `TELEGRAM_INTERNAL_SECRET`, `ARENA_GITHUB_TOKEN`, and D1 binding `DB`. Set `ARENA_RUNNER_REF=integration/pr6-pr7-arena` while testing PR #8. After the integration is merged to `main`, change it to `main`.
 
 ## D1 migration and webhook registration
 
@@ -45,7 +45,7 @@ Each bot uses `https://<worker-host>/telegram/agent/<bot-id>` (or the legacy rol
 
 ## User experience and collaboration
 
-- DM any of the 13 bots for a private one-to-one conversation with that specialist. Each bot has its own role prompt and separate conversation history.
+- DM a dedicated bot for its assigned specialist. The four roles without dedicated bots use their corresponding private topic in the existing NVIDIA LLM bot. Replies for those roles are sent into the matching topic when `/setup_topics` has been run.
 - Normal messages use one NVIDIA inference request with a 500-token output cap; they do not start the full swarm.
 - Use `/mission <task>` to start an autonomous 13-agent Arena mission. The orchestrator routes specialist turns through the shared transcript and the Worker mirrors agent contributions to Telegram.
 - Use `/status` to inspect all 13 agents' reported presence. Presence older than 15 minutes is shown as stale.
