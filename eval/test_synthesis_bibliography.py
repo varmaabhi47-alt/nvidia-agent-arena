@@ -211,7 +211,7 @@ class ResearchGapExtractionTests(unittest.TestCase):
         checks = evaluate_report(report)["checks"]
         self.assertFalse(checks["research_source_acquisition"]["passed"])
         self.assertFalse(checks["research_discovery_quality_gate"]["passed"])
-        self.assertTrue(checks["research_discovery_quality_gate"]["required_when_indexed_sources_exist"])
+        self.assertTrue(checks["research_discovery_quality_gate"]["required_for_every_research_mission"])
 
     def test_quality_gate_rejects_raw_candidates_without_validated_packets(self):
         from arena.evaluation import evaluate_report
