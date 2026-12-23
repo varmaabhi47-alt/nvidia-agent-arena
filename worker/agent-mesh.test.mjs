@@ -36,3 +36,11 @@ test("rejects assignments to bots absent from AGENT_BOTS_JSON", () => {
   assert.equal(result.ok, false);
   assert.equal(result.reason, "bot_not_configured");
 });
+
+test("rejects malformed assignment JSON instead of silently treating it as empty", () => {
+  const env = envWith({});
+  env.AGENT_BOT_ASSIGNMENTS_JSON = "{not-json";
+  const result = validateAssignments(env);
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "invalid_assignment_map");
+});
